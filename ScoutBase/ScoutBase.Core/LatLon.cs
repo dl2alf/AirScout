@@ -93,6 +93,8 @@ namespace ScoutBase.Core
             double dLon = (mylon - lon);
             double a = Math.Sin(dLat / 180 * Math.PI / 2) * Math.Sin(dLat / 180 * Math.PI / 2) +
                     Math.Sin(dLon / 180 * Math.PI / 2) * Math.Sin(dLon / 180 * Math.PI / 2) * Math.Cos(mylat / 180 * Math.PI) * Math.Cos(lat / 180 * Math.PI);
+            // protect against rounding near the antipode: a slightly above 1 would make sqrt(1 - a) NaN
+            a = Math.Max(0, Math.Min(1, a));
             return R * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
         }
 
