@@ -197,6 +197,17 @@ namespace AirScout.Aircrafts
                 return false;
             if (info.Time == DateTime.MaxValue)
                 return false;
+            // required measurements must be finite (NaN passes all range comparisons below)
+            if (double.IsNaN(info.Lat) || double.IsInfinity(info.Lat))
+                return false;
+            if (double.IsNaN(info.Lon) || double.IsInfinity(info.Lon))
+                return false;
+            if (double.IsNaN(info.Alt) || double.IsInfinity(info.Alt))
+                return false;
+            if (double.IsNaN(info.Track) || double.IsInfinity(info.Track))
+                return false;
+            if (double.IsNaN(info.Speed) || double.IsInfinity(info.Speed))
+                return false;
             if (info.Lat > 90)
                 return false;
             if (info.Lat < -90)
