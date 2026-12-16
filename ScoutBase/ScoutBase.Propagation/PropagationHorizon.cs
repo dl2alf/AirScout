@@ -154,6 +154,8 @@ namespace ScoutBase.Propagation
         {
             HorizonPoint hp = new HorizonPoint();
             stepwidth = stepwidth / 1000.0;
+            // the F1 radius is largest at the midpoint, so this height bounds all remaining samples including clearance
+            double maxheight = maxelv + ScoutBase.Core.Propagation.F1Radius(freq, dist / 2, dist / 2) * f1_clearance;
             double d = 0;
             for (int i = 0; i < elv.Length; i++)
             {
@@ -172,7 +174,7 @@ namespace ScoutBase.Propagation
                 }
                 if (maxelv > 0)
                 {
-                    double epsmax = ScoutBase.Core.Propagation.EpsilonFromHeights(h1, d, maxelv, re);
+                    double epsmax = ScoutBase.Core.Propagation.EpsilonFromHeights(h1, d, maxheight, re);
                     if (epsmax < hp.Epsmin)
                     {
                         Array.Resize<short>(ref elv, i);
