@@ -519,8 +519,14 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                     plane.Hex = To_Hex(info[Settings.Index_Hex]);
                 else
                     plane.Hex = "";
-                if ((Settings.Index_UTC >= 0) && (Settings.Index_UTC < info.Length))
-                    plane.Time = To_UTC(info[Settings.Index_UTC]);
+                if ((Settings.Index_UTC >= 0) && (Settings.Index_UTC < info.Length) && !String.IsNullOrEmpty(info[Settings.Index_UTC]))
+                {
+                    // a present but malformed time rejects the record
+                    DateTime utc;
+                    if (!TryParseUTC(info[Settings.Index_UTC], out utc))
+                        continue;
+                    plane.Time = utc;
+                }
                 else
                     plane.Time = DateTime.UtcNow;
                 if ((Settings.Index_Lat >= 0) && (Settings.Index_Lat < info.Length))
@@ -636,36 +642,11 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         private bool IsUTC(string s)
         {
-            // get current time  in all three formats
-            DateTime now = DateTime.UtcNow;
-            int now_int = (Int32)(now.Subtract(new DateTime(1970, 1, 1))).TotalSeconds;
-            long now_long = (long)now_int * 1000;
-
-            s = s.Trim();
-            // to short for a UTC value
-            if (s.Length < 10)
+            // only inference uses the clock window: +/- 1000 s around the current time
+            DateTime utc;
+            if (!TryParseUTC(s, out utc))
                 return false;
-            if (!IsInt(s))
-            {
-                // maybe DateTime formatted
-                if (!s.ToCharArray().Any(c => "-_:".Contains(c)))
-                    return false;
-            }
-            // assuming int
-            long l = 0;
-            // assuming integer values
-            if (s.Length < 13)
-            {
-                // assuming UNIX time in sec
-                if (!long.TryParse(s, out l))
-                    return false;
-                if (Math.Abs(now_int - l) > 1000)
-                    return false;
-            }
-            // assuming UNIX time in msec
-            if (!long.TryParse(s, out l))
-                return false;
-            if (Math.Abs(now_long - l) > 1000000)
+            if (Math.Abs((utc - DateTime.UtcNow).TotalSeconds) > 1000)
                 return false;
             // all checks passed
             return true;
@@ -837,55 +818,57 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         public DateTime To_UTC(string s)
         {
+            DateTime utc;
+            if (TryParseUTC(s, out utc))
+                return utc;
+            return DateTime.MinValue;
+        }
+
+        // one checked UTC parser for detection and mapping
+        // UTC could be either:
+        // a signed 64-bit integer (JSON integer or decimal integer string): absolute values below 10,000,000,000 are
+        // seconds since 1970-01-01, values at or above are milliseconds (fixed precedence, no retry with the other unit)
+        // an ISO date/time string: an explicit offset is honoured, a string without offset is taken as UTC
+        // fractional or overflowing numbers and converted years outside 1..9999 are rejected
+        public bool TryParseUTC(string s, out DateTime utc)
+        {
+            utc = DateTime.MinValue;
             if (String.IsNullOrEmpty(s))
-                return DateTime.MinValue;
+                return false;
             // remove qoutes and spaces, if any
             s = s.Replace("\"", String.Empty).Trim();
-            // UTC could be either:
-            // a 32bit integer containing seconds since 1970-01-01  
-            // a 64bit ticks containing ticks[ms] since 1970-01-01
-            // a valid DateTime string, like "yyyy-MM-dd HH:mm:ss"
-            // try to convert UNIX times first
-            if ((s.Length >= 10) && IsInt(s))
+            if (s.Length == 0)
+                return false;
+            long l;
+            if (long.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out l))
             {
                 try
                 {
-                    if (s.Length > 10)
-                    {
-                        // try to convert to milliseconds
-                        // try to convert to seconds
-                        long l = System.Convert.ToInt64(s);
-                        DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                        timestamp = timestamp.AddMilliseconds(l);
-                        return timestamp;
-                    }
+                    DateTime epoch = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
+                    if (Math.Abs((decimal)l) < 10000000000m)
+                        utc = epoch.AddSeconds(l);
                     else
-                    {
-                        // try to convert to seconds
-                        long l = System.Convert.ToInt64(s);
-                        DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                        timestamp = timestamp.AddSeconds(l);
-                        return timestamp;
-                    }
+                        utc = epoch.AddMilliseconds(l);
+                    return true;
                 }
-                catch (Exception ex)
+                catch (ArgumentOutOfRangeException)
                 {
-                    //                    Console.WriteLine("[" + System.Reflection.MethodBase.GetCurrentMethod().Name + "]" + ex.Message + ": " + s);
+                    return false;
                 }
             }
+            // reject other numeric forms (fractions, exponents, overflow)
+            double d;
+            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d) ||
+                double.TryParse(s, NumberStyles.Float, CultureInfo.CurrentCulture, out d))
+                return false;
             // check for Standard DateTime notation
-            try
+            DateTimeOffset dto;
+            if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out dto))
             {
-                // try to convert to UTC timestamp
-                DateTime timestamp;
-                if (DateTime.TryParse(s, out timestamp))
-                    return timestamp;
+                utc = dto.UtcDateTime;
+                return true;
             }
-            catch (Exception ex)
-            {
-                //               Console.WriteLine("[" + System.Reflection.MethodBase.GetCurrentMethod().Name + "]" + ex.Message + ": " + s);
-            }
-            return DateTime.MinValue;
+            return false;
         }
 
         public string To_Hex(string s)
