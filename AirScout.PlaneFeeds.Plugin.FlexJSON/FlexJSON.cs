@@ -511,46 +511,47 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             if (Settings.Index_Speed < 0)
                 throw new InvalidOperationException("[" + this.GetType().Name + "]: Cannot get planes, Speed index not found/not set!");
             // fill plane info
+            // index 0 holds the real object member key (e.g. a hex code), array rows leave it empty
             foreach (string[] info in PlaneList)
             {
                 PlaneFeedPluginPlaneInfo plane = new PlaneFeedPluginPlaneInfo();
-                if ((Settings.Index_Hex > 0) && (Settings.Index_Hex < info.Length))
+                if ((Settings.Index_Hex >= 0) && (Settings.Index_Hex < info.Length))
                     plane.Hex = To_Hex(info[Settings.Index_Hex]);
                 else
                     plane.Hex = "";
-                if ((Settings.Index_UTC > 0) && (Settings.Index_UTC < info.Length))
+                if ((Settings.Index_UTC >= 0) && (Settings.Index_UTC < info.Length))
                     plane.Time = To_UTC(info[Settings.Index_UTC]);
                 else
                     plane.Time = DateTime.UtcNow;
-                if ((Settings.Index_Lat > 0) && (Settings.Index_Lat < info.Length))
+                if ((Settings.Index_Lat >= 0) && (Settings.Index_Lat < info.Length))
                     plane.Lat = To_Lat(info[Settings.Index_Lat]);
                 else
                     plane.Lat = double.MinValue;
-                if ((Settings.Index_Lon > 0) && (Settings.Index_Lon < info.Length))
+                if ((Settings.Index_Lon >= 0) && (Settings.Index_Lon < info.Length))
                     plane.Lon = To_Lon(info[Settings.Index_Lon]);
                 else
                     plane.Lon = double.MinValue;
-                if ((Settings.Index_Alt > 0) && (Settings.Index_Alt < info.Length))
+                if ((Settings.Index_Alt >= 0) && (Settings.Index_Alt < info.Length))
                     plane.Alt = To_Alt(info[Settings.Index_Alt]);
                 else
                     plane.Alt = double.MinValue;
-                if ((Settings.Index_Speed > 0) && (Settings.Index_Speed < info.Length))
+                if ((Settings.Index_Speed >= 0) && (Settings.Index_Speed < info.Length))
                     plane.Speed = To_Speed(info[Settings.Index_Speed]);
                 else
                     plane.Speed = int.MinValue;
-                if ((Settings.Index_Track > 0) && (Settings.Index_Track < info.Length))
+                if ((Settings.Index_Track >= 0) && (Settings.Index_Track < info.Length))
                     plane.Track = To_Track(info[Settings.Index_Track]);
                 else
                     plane.Track = int.MinValue;
-                if ((Settings.Index_Call > 0) && (Settings.Index_Call < info.Length))
+                if ((Settings.Index_Call >= 0) && (Settings.Index_Call < info.Length))
                     plane.Call = To_Call(info[Settings.Index_Call]);
                 else
                     plane.Call = "";
-                if ((Settings.Index_Type > 0) && (Settings.Index_Type < info.Length))
+                if ((Settings.Index_Type >= 0) && (Settings.Index_Type < info.Length))
                     plane.Type = To_Type(info[Settings.Index_Type]);
                 else
                     plane.Type = "";
-                if ((Settings.Index_Reg > 0) && (Settings.Index_Reg < info.Length))
+                if ((Settings.Index_Reg >= 0) && (Settings.Index_Reg < info.Length))
                     plane.Reg = To_Reg(info[Settings.Index_Reg]);
                 else
                     plane.Reg = "";
@@ -1342,9 +1343,10 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 ElementInfo info = new ElementInfo(key, typename, c, el);
                 Elements.Add(info);
                 // recurse elements, key is a unique ID 
+                // array elements have no real key: leave column 0 empty instead of a synthetic ID
                 foreach (dynamic e in el)
                 {
-                    AddElement(Guid.NewGuid().ToString(), e);
+                    AddElement("", e);
                 }
             }
             else if (typename.ToLower().Contains("arraylist"))
@@ -1366,9 +1368,10 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 Elements.Add(info);
                 Console.WriteLine("Element found: " + info.Key + "; " + info.TypeName + "; " + c.ToString() + "; ", el.ToString());
                 // recurse elements, key is a unique ID 
+                // array elements have no real key: leave column 0 empty instead of a synthetic ID
                 foreach (dynamic e in el)
                 {
-                    AddElement(Guid.NewGuid().ToString(), e);
+                    AddElement("", e);
                 }
             }
         }
