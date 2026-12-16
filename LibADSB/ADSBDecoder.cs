@@ -32,6 +32,38 @@ namespace LibADSB
         public int NumPos = 0;
         // receipt time of the last message of this aircraft (used for expiry)
         public DateTime LastSeen = DateTime.UtcNow;
+        // observation times of the single components
+        public DateTime MotionTimestamp = DateTime.MinValue;
+        public DateTime BaroAltTimestamp = DateTime.MinValue;
+        public DateTime GeoAltTimestamp = DateTime.MinValue;
+        public DateTime GeoMinusBaroTimestamp = DateTime.MinValue;
+
+        public ADSBInfo()
+        {
+        }
+
+        public ADSBInfo(ADSBInfo info)
+        {
+            // copy the reported values
+            this.Timestamp = info.Timestamp;
+            this.ICAO24 = info.ICAO24;
+            this.Call = info.Call;
+            this.Lat = info.Lat;
+            this.Lon = info.Lon;
+            this.BaroAlt = info.BaroAlt;
+            this.GeoAlt = info.GeoAlt;
+            this.GeoMinusBaro = info.GeoMinusBaro;
+            this.Heading = info.Heading;
+            this.Speed = info.Speed;
+            this.LastPosTimestamp = info.LastPosTimestamp;
+            this.NICSupplementA = info.NICSupplementA;
+            this.NumPos = info.NumPos;
+            this.LastSeen = info.LastSeen;
+            this.MotionTimestamp = info.MotionTimestamp;
+            this.BaroAltTimestamp = info.BaroAltTimestamp;
+            this.GeoAltTimestamp = info.GeoAltTimestamp;
+            this.GeoMinusBaroTimestamp = info.GeoMinusBaroTimestamp;
+        }
         // revision of the position, incremented with every accepted position
         public long PosRevision = 0;
         // revision of the position which was last emitted successfully
@@ -268,13 +300,23 @@ namespace LibADSB
             // the accepted position is the reference for local decoding, aged on the same clock as the incoming messages
             info.Lat = position[0];
             info.Lon = position[1];
-            if (pos.HasValidAltitude)
+            // store barometric and geometric height in separate slots with their observation time
+            // the newest explicit unavailable observation clears the slot
+            if (pos.IsBarometricAltitude)
             {
-                // store barometric and geometric height in separate slots
-                if (pos.IsBarometricAltitude)
-                    info.BaroAlt = pos.Altitude;
-                else
-                    info.GeoAlt = pos.Altitude;
+                if (timestamp >= info.BaroAltTimestamp)
+                {
+                    info.BaroAlt = pos.HasValidAltitude ? pos.Altitude : int.MinValue;
+                    info.BaroAltTimestamp = timestamp;
+                }
+            }
+            else
+            {
+                if (timestamp >= info.GeoAltTimestamp)
+                {
+                    info.GeoAlt = pos.HasValidAltitude ? pos.Altitude : int.MinValue;
+                    info.GeoAltTimestamp = timestamp;
+                }
             }
             info.LastPosTimestamp = timestamp;
             // timestamp the report with the observation time of the accepted position
@@ -358,10 +400,15 @@ namespace LibADSB
             // add information
             // airspeed and (magnetic) heading must not replace the ground speed and true ground track
             // used for position prediction --> only ground velocity messages update Speed and Heading
-            if (heading.HasGeoMinusBaro)
-                info.GeoMinusBaro = heading.GeoMinusBaro;
-            else
-                info.GeoMinusBaro = int.MinValue;
+            // keep the newest observation only, an explicit unavailable observation clears the value
+            if (timestamp >= info.GeoMinusBaroTimestamp)
+            {
+                if (heading.HasGeoMinusBaro)
+                    info.GeoMinusBaro = heading.GeoMinusBaro;
+                else
+                    info.GeoMinusBaro = int.MinValue;
+                info.GeoMinusBaroTimestamp = timestamp;
+            }
 
             Log("DecodeAirspeedHeadingMsg", "AirspeedHeadingMsg reveceived", msg.RawMessage, info);
             return "[" + info.ICAO24 + "] AirspeedHeadingMsg: Speed=" + info.Speed.ToString() + ", Heading= " + info.Heading.ToString() + ", GeoMinusBaro=" + info.GeoMinusBaro.ToString();
@@ -388,14 +435,27 @@ namespace LibADSB
             // keep receipt time for expiry
             info.LastSeen = DateTime.UtcNow;
             // add information
-            if (velocity.HasValidVelocity)
-                info.Speed = velocity.Velocity;
-            if (velocity.HasValidHeading)
-                info.Heading = velocity.Heading;
-            if (velocity.HasGeoMinusBaro)
-                info.GeoMinusBaro = velocity.GeoMinusBaro;
-            else
-                info.GeoMinusBaro = int.MinValue;
+            // keep the newest observation only, an explicit unavailable observation clears the ground motion
+            if (timestamp >= info.MotionTimestamp)
+            {
+                if (velocity.HasValidVelocity)
+                    info.Speed = velocity.Velocity;
+                else
+                    info.Speed = int.MinValue;
+                if (velocity.HasValidHeading)
+                    info.Heading = velocity.Heading;
+                else
+                    info.Heading = int.MinValue;
+                info.MotionTimestamp = timestamp;
+            }
+            if (timestamp >= info.GeoMinusBaroTimestamp)
+            {
+                if (velocity.HasGeoMinusBaro)
+                    info.GeoMinusBaro = velocity.GeoMinusBaro;
+                else
+                    info.GeoMinusBaro = int.MinValue;
+                info.GeoMinusBaroTimestamp = timestamp;
+            }
 
             Log("DecodeVelocityOverGroundMsg", "VelocityOverGroundMsg received", msg.RawMessage, info);
             return "[" + info.ICAO24 + "] VelocityOverGroundMsg: Speed=" + info.Speed.ToString() + ", Heading= " + info.Heading.ToString() + ", GeoMinusBaro=" + info.GeoMinusBaro.ToString(); ;
@@ -452,6 +512,43 @@ namespace LibADSB
             return ("Unknown message.");
         }
 
+        private bool IsFresh(DateTime t, DateTime postime, DateTime now)
+        {
+            // a component is fresh if it is at or before the evaluation time,
+            // not older than TTL at evaluation and not more than TTL apart from the position (inclusive)
+            if (t == DateTime.MinValue)
+                return false;
+            if (t > now)
+                return false;
+            TimeSpan maxage = new TimeSpan(0, ttl, 0);
+            if (now - t > maxage)
+                return false;
+            if ((t - postime).Duration() > maxage)
+                return false;
+            return true;
+        }
+
+        private ADSBInfo GetFreshInfo(ADSBInfo info, DateTime now)
+        {
+            // returns a copy which contains only fresh components, stale components are unavailable
+            ADSBInfo fresh = new ADSBInfo(info);
+            if (!IsFresh(info.MotionTimestamp, info.Timestamp, now))
+            {
+                fresh.Speed = int.MinValue;
+                fresh.Heading = int.MinValue;
+            }
+            if (!IsFresh(info.BaroAltTimestamp, info.Timestamp, now))
+                fresh.BaroAlt = int.MinValue;
+            if (!IsFresh(info.GeoAltTimestamp, info.Timestamp, now))
+                fresh.GeoAlt = int.MinValue;
+            // correction must be fresh and within TTL of the pressure altitude it corrects
+            if (!IsFresh(info.GeoMinusBaroTimestamp, info.Timestamp, now) ||
+                (fresh.BaroAlt == int.MinValue) ||
+                ((info.GeoMinusBaroTimestamp - info.BaroAltTimestamp).Duration() > new TimeSpan(0, ttl, 0)))
+                fresh.GeoMinusBaro = int.MinValue;
+            return fresh;
+        }
+
         public ArrayList GetPlanes()
         {
             // read watch file
@@ -497,22 +594,24 @@ namespace LibADSB
                 // a position is offered once per revision, also when its metadata gets complete later
                 if (info.Value.PosRevision > info.Value.SentPosRevision)
                 {
+                    // use only fresh components (ground motion, heights and correction)
+                    ADSBInfo fresh = GetFreshInfo(info.Value, now);
                     // check if entry is complete
-                    if ((!String.IsNullOrEmpty(info.Value.ICAO24)) &&
-                        (!String.IsNullOrEmpty(info.Value.Call)) &&
+                    if ((!String.IsNullOrEmpty(fresh.ICAO24)) &&
+                        (!String.IsNullOrEmpty(fresh.Call)) &&
                         // finite coordinates within the geographic domain
                         // (comparing with double.NaN by inequality is always true)
-                        !double.IsNaN(info.Value.Lat) && !double.IsInfinity(info.Value.Lat) &&
-                        (info.Value.Lat >= -90) && (info.Value.Lat <= 90) &&
-                        !double.IsNaN(info.Value.Lon) && !double.IsInfinity(info.Value.Lon) &&
-                        (info.Value.Lon >= -180) && (info.Value.Lon <= 180) &&
+                        !double.IsNaN(fresh.Lat) && !double.IsInfinity(fresh.Lat) &&
+                        (fresh.Lat >= -90) && (fresh.Lat <= 90) &&
+                        !double.IsNaN(fresh.Lon) && !double.IsInfinity(fresh.Lon) &&
+                        (fresh.Lon >= -180) && (fresh.Lon <= 180) &&
                         // barometric or direct geometric height
-                        ((info.Value.BaroAlt != int.MinValue) || (info.Value.GeoAlt != int.MinValue)) &&
-                        (info.Value.Speed != int.MinValue) &&
-                        (info.Value.Heading != int.MinValue)
+                        ((fresh.BaroAlt != int.MinValue) || (fresh.GeoAlt != int.MinValue)) &&
+                        (fresh.Speed != int.MinValue) &&
+                        (fresh.Heading != int.MinValue)
                         )
                     {
-                        list.Add(info.Value);
+                        list.Add(fresh);
                         // advance the watermark only after successful emission
                         info.Value.SentPosRevision = info.Value.PosRevision;
                     }
