@@ -2623,7 +2623,10 @@ namespace AirScout.Aircrafts
                                 plane.AltDiff = plane.Alt_m - i1.Min_H;
                                 plane.Eps1 = Propagation.EpsilonFromHeights(ppath.h1, i1.Dist1, plane.Alt_m, ppath.Radius);
                                 plane.Eps2 = Propagation.EpsilonFromHeights(ppath.h2, i1.Dist2, plane.Alt_m, ppath.Radius);
-                                plane.Squint = Math.Abs(Propagation.ThetaFromHeights(ppath.h1, imin.Dist1, plane.Alt_m, ppath.Radius) - Propagation.ThetaFromHeights(ppath.h2, imin.Dist2, plane.Alt_m, ppath.Radius));
+                                // use the forward crossing point i1 for theta and squint, the same point as displayed
+                                plane.Theta1 = Propagation.ThetaFromHeights(ppath.h1, i1.Dist1, plane.Alt_m, ppath.Radius);
+                                plane.Theta2 = Propagation.ThetaFromHeights(ppath.h2, i1.Dist2, plane.Alt_m, ppath.Radius);
+                                plane.Squint = Math.Abs(plane.Theta1 - plane.Theta2);
                                 if (plane.AltDiff > 0)
                                 {
                                     // plane wil cross path in a suitable altitude
