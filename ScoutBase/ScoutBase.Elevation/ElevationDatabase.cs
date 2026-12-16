@@ -580,8 +580,6 @@ namespace ScoutBase.Elevation
         public List<string> GetLocsFromRect(double minlat, double minlon, double maxlat, double maxlon, int precision = 3)
         {
             List<string> a = new List<string>();
-            if ((maxlat <= minlat) || (maxlon <= minlon))
-                return a;
             double steplat = 0;
             double steplon = 0;
             switch (precision)
@@ -601,11 +599,44 @@ namespace ScoutBase.Elevation
                 default:
                     throw new ArgumentOutOfRangeException("Illegal precision value (1..3): " + precision.ToString());
             }
-            for (double lat = minlat; lat <= maxlat; lat += steplat)
+            if ((maxlat < minlat) || !GeographicalPoint.Check(minlat, minlon) || !GeographicalPoint.Check(maxlat, maxlon))
+                return a;
+            // enumerate the squares by grid index, from the square containing (minlat, minlon)
+            // to the square containing (maxlat, maxlon), both inclusive (closed max)
+            // a max on a square boundary includes the square that starts there
+            // lat 90 and lon 180 are capped at the last index
+            // reversed longitude bounds (minlon > maxlon) describe an area across the antimeridian
+            int cells = (int)Math.Round(180.0 / steplat);
+            int firstlat = Math.Min((int)Math.Floor((minlat + 90.0) / steplat), cells - 1);
+            int lastlat = Math.Min((int)Math.Floor((maxlat + 90.0) / steplat), cells - 1);
+            double wminlon = LatLon.WrapLongitude(minlon);
+            double wmaxlon = (minlon == 180) ? LatLon.WrapLongitude(maxlon) : maxlon;
+            int firstlon = Math.Min((int)Math.Floor((wminlon + 180.0) / steplon), cells - 1);
+            int lastlon;
+            if (wmaxlon == 180)
             {
-                for (double lon = minlon; lon <= maxlon; lon += steplon)
+                // closed +180 edge: keep the east-side interior and add the -180 square,
+                // which the tile lookup uses for lon 180
+                lastlon = cells;
+            }
+            else if (wminlon > wmaxlon)
+            {
+                // across the antimeridian: continue into the next turn
+                lastlon = Math.Min((int)Math.Floor((wmaxlon + 180.0) / steplon), cells - 1) + cells;
+            }
+            else
+            {
+                lastlon = Math.Min((int)Math.Floor((wmaxlon + 180.0) / steplon), cells - 1);
+            }
+            lastlon = Math.Min(lastlon, firstlon + cells - 1);
+            for (int row = firstlat; row <= lastlat; row++)
+            {
+                for (int col = firstlon; col <= lastlon; col++)
                 {
-                    a.Add(MaidenheadLocator.LocFromLatLon(lat + 0.02, lon + 0.04, false, precision));
+                    // use the centre of each square
+                    double lat = (row + 0.5) * steplat - 90.0;
+                    double lon = ((col % cells) + 0.5) * steplon - 180.0;
+                    a.Add(MaidenheadLocator.LocFromLatLon(lat, lon, false, precision));
                 }
             }
             return a;
