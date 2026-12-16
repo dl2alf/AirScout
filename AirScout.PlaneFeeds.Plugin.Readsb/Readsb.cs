@@ -541,6 +541,9 @@ namespace AirScout.PlaneFeeds.Plugin.Readsb
                         PlaneFeedPluginPlaneInfo plane = new PlaneFeedPluginPlaneInfo();
                         // get hex first
                         plane.Hex = ac.Hex.Trim().Replace("\"", "").ToUpper();
+                        // get callsign, null or blank values stay unknown for later enrichment
+                        if (!String.IsNullOrWhiteSpace(ac.Callsign))
+                            plane.Call = ac.Callsign.Trim();
                         // get position
                         plane.Lat = (ac.Latitude == null) ? double.NaN : (double)ac.Latitude;
                         plane.Lon = (ac.Longitude == null) ? double.NaN : (double)ac.Longitude;
