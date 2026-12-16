@@ -43,8 +43,9 @@ namespace VirtualRadar.Interface.WebSite
         /// <summary>
         /// Gets or sets the aircraft's pressure altitude in feet.
         /// </summary>
+        /// <remarks>Numeric value in feet, or the string "ground" for an aircraft on ground.</remarks>
         [DataMember(Name = "altitude", IsRequired = false, EmitDefaultValue = false)]
-        public double? Altitude { get; set; }
+        public object Altitude { get; set; }
 
         /// <summary>
         /// Gets or sets the aircraft's ground speed

@@ -544,7 +544,17 @@ namespace AirScout.PlaneFeeds.Plugin.Dump1090
                         plane.Lon = (ac.Longitude == null) ? double.NaN : (double)ac.Longitude;
                         try
                         {
-                            plane.Alt = (ac.Altitude == null) ? int.MinValue : System.Convert.ToInt32(ac.Altitude);
+                            if (ac.Altitude == null)
+                                plane.Alt = int.MinValue;
+                            else if (ac.Altitude is string)
+                            {
+                                // explicit ground report: mark as ground, no altitude available
+                                if (((string)ac.Altitude).Trim() == "ground")
+                                    plane.Ground = true;
+                                plane.Alt = int.MinValue;
+                            }
+                            else
+                                plane.Alt = System.Convert.ToInt32(ac.Altitude);
                         }
                         catch (Exception ex)
                         {
