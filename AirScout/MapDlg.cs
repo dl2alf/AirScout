@@ -6870,7 +6870,18 @@ namespace AirScout
                 Time_Offline_Interval = 1;
             if ((AllPositions == null) || (AllPositions.Count == 0))
                 return;
-            CrossingHistoryDlg Dlg = new CrossingHistoryDlg(dtp_Analysis_MinValue.Value, dtp_Analysis_MaxValue.Value, 60, ref AllPositions);
+            // pass a snapshot of the live propagation path to MyCall --> DXCall, so history and live view use the same path
+            PropagationPathDesignator livepath = null;
+            foreach (PropagationPathDesignator ppath in PropagationPaths)
+            {
+                if ((ppath != null) && (ppath.Location1 != null) && (ppath.Location2 != null) &&
+                    (ppath.Location1.Call == Properties.Settings.Default.MyCall) && (ppath.Location2.Call == Properties.Settings.Default.DXCall))
+                {
+                    livepath = ppath;
+                    break;
+                }
+            }
+            CrossingHistoryDlg Dlg = new CrossingHistoryDlg(dtp_Analysis_MinValue.Value, dtp_Analysis_MaxValue.Value, 60, ref AllPositions, livepath);
             Dlg.ShowDialog();
         }
 

@@ -29,14 +29,17 @@ namespace AirScout
         List<PlaneInfo> NearestPositions = new List<PlaneInfo>();
 
         PropagationPathDesignator PPath;
+        // snapshot of the effective propagation path of the live view (same stations, band and settings), if available
+        PropagationPathDesignator LivePath = null;
 
         const int TOOLTIP_XOFFSET =3;
         const int TOOLTIP_YOFFSET = 3;
 
         List<PlaneInfo> Crossings = new List<PlaneInfo>();
 
-        public CrossingHistoryDlg(DateTime from, DateTime to, int stepwidth, ref List<PlaneInfo> alllpositions)
+        public CrossingHistoryDlg(DateTime from, DateTime to, int stepwidth, ref List<PlaneInfo> alllpositions, PropagationPathDesignator livepath = null)
         {
+            LivePath = livepath;
             InitializeComponent();
             From = new DateTime(from.Year, from.Month, from.Day, 0, 0, 0, 0, from.Kind);
             DateTime oldest = AircraftPositionData.Database.AircraftPositionOldestEntry();
@@ -56,11 +59,9 @@ namespace AirScout
 
         }
 
-        private void bw_History_DoWork(object sender, DoWorkEventArgs e)
+        private void ResolvePropagationPath()
         {
-            // check that Stepwidth ist positive in any case
-            if (Properties.Settings.Default.Path_History_StepWidth <= 0)
-                Properties.Settings.Default.Path_History_StepWidth = 1;
+            // fallback only: resolve the propagation path if no snapshot of the live path is available
             bw_History.ReportProgress(0, "Calculating Path....");
             LocationDesignator mycall = StationData.Database.LocationFindOrCreate(Properties.Settings.Default.MyCall, MaidenheadLocator.LocFromLatLon(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, false, 3));
             QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycall.Call, mycall.Loc, Properties.Settings.Default.Band);
@@ -125,6 +126,18 @@ namespace AirScout
                 ElevationData.Database.GetDefaultStepWidth(Properties.Settings.Default.ElevationModel),
                 Properties.Settings.Default.ElevationModel,
                 myobstr);
+        }
+
+        private void bw_History_DoWork(object sender, DoWorkEventArgs e)
+        {
+            // check that Stepwidth ist positive in any case
+            if (Properties.Settings.Default.Path_History_StepWidth <= 0)
+                Properties.Settings.Default.Path_History_StepWidth = 1;
+            // use the same effective propagation path as the live view (same position, best case and elevation rules)
+            if (LivePath != null)
+                PPath = LivePath;
+            else
+                ResolvePropagationPath();
             DateTime time = From;
             lock (Crossings)
             {
