@@ -8045,6 +8045,10 @@ namespace AirScout
 
             // last recent calculated values
             TrackValues oldvalues = null;
+            // tracking geometry of oldvalues (stations, heights, band, k-factor)
+            string oldgeometry = "";
+            // maximum elapsed time [s] between two adjacent samples of the tracking loop for a doppler derivative
+            double maxdopplergap = 5.0;
             TRACKSTATUS oldstatus = TRACKSTATUS.NONE;
 
             // clients and ports
@@ -8100,6 +8104,8 @@ namespace AirScout
                     bw_Track.ReportProgress(1, TRACKSTATUS.STOPPED);
                     bw_Track.ReportProgress(2, ROTSTATUS.STOPPED);
 
+                    // invalidate doppler baseline when (re)starting tracking after a pause
+                    oldvalues = null;
                     // inner loop
                     while (Properties.Settings.Default.Track_Activate && !bw_Track.CancellationPending)
                     {
@@ -8118,6 +8124,16 @@ namespace AirScout
                                 }
                                 // track plane --> get plane position and calculate values
                                 PlaneInfo plane = Planes.Get(Properties.Settings.Default.Track_CurrentPlane, time, Properties.Settings.Default.Planes_Position_TTL);
+                                // invalidate oldvalues on bad sample
+                                if (plane == null)
+                                    oldvalues = null;
+                                // invalidate oldvalues on change of tracking geometry
+                                string geometry = Properties.Settings.Default.MyLat.ToString("R") + ";" + Properties.Settings.Default.MyLon.ToString("R") + ";" + Properties.Settings.Default.MyHeight.ToString("R") + ";" +
+                                    Properties.Settings.Default.DXLat.ToString("R") + ";" + Properties.Settings.Default.DXLon.ToString("R") + ";" + Properties.Settings.Default.DXHeight.ToString("R") + ";" +
+                                    Properties.Settings.Default.Band.ToString() + ";" + Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].K_Factor.ToString("R");
+                                if (geometry != oldgeometry)
+                                    oldvalues = null;
+                                oldgeometry = geometry;
                                 if (plane != null)
                                 {
                                     trackvalues.Hex = Properties.Settings.Default.Track_CurrentPlane;
@@ -8169,7 +8185,8 @@ namespace AirScout
                                         double myspeed = 0;
                                         double dxspeed = 0;
 
-                                        if (timediff > 0)
+                                        // use only adjacent samples with positive elapsed time
+                                        if ((timediff > 0) && (timediff <= maxdopplergap))
                                         {
                                             myspeed = (oldvalues.MySlantRange - trackvalues.MySlantRange) * 1000.0 / timediff;
                                             dxspeed = (oldvalues.DXSlantRange - trackvalues.DXSlantRange) * 1000.0 / timediff;
@@ -8350,12 +8367,16 @@ namespace AirScout
                             else
                             {
                                 // no tracking!
+                                // invalidate doppler baseline
+                                oldvalues = null;
                                 bw_Track.ReportProgress(1, TRACKSTATUS.STOPPED);
                                 bw_Track.ReportProgress(2, ROTSTATUS.STOPPED);
                             }
                         }
                         catch (Exception ex)
                         {
+                            // invalidate doppler baseline
+                            oldvalues = null;
                             // leave inner loop
                             bw_Track.ReportProgress(1, TRACKSTATUS.ERROR);
                             break;
