@@ -368,7 +368,8 @@ namespace AirScout.PlaneFeeds
                                                     lastplane = null;
                                                 estplane = PlanePositions.Get(plane.Hex, plane.Time, 5);
                                             }
-                                            if (Arguments.ExtendedPlausibilityCheck_Enable && (lastplane != null) && (estplane != null))
+                                            // compare only forward in time: an older or equal-time report has no positive elapsed time
+                                            if (Arguments.ExtendedPlausibilityCheck_Enable && (lastplane != null) && (estplane != null) && (plane.Time > lastplane.Time))
                                             {
                                                 // estimate the track value from location change
                                                 track = LatLon.Bearing(lastplane.Lat, lastplane.Lon, plane.Lat, plane.Lon);
@@ -501,12 +502,21 @@ namespace AirScout.PlaneFeeds
                                                 return;
                                         }
                                         // update local cache
-                                        this.PlanePositions.BulkInsertOrUpdateIfNewer(planes);
-                                        // report planes to main program
-                                        this.ReportProgress((int)PROGRESS.PLANES, planes);
+                                        // admit candidates in timestamp order (the first equal-time sample wins) and keep the actual winners
+                                        PlaneInfoList winners = new PlaneInfoList();
+                                        lock (this.PlanePositions)
+                                        {
+                                            foreach (PlaneInfo candidate in planes.OrderBy(p => p.Time))
+                                            {
+                                                if (this.PlanePositions.InsertOrUpdateIfNewer(candidate) > 0)
+                                                    winners.Add(candidate);
+                                            }
+                                        }
+                                        // report planes to main program (winners only, older reports must not roll back the live list)
+                                        this.ReportProgress((int)PROGRESS.PLANES, winners);
                                         // update global database
-                                        AircraftData.Database.PlaneInfoBulkInsertOrUpdateIfNewer(this, planes);
-                                        // update position database if enabled
+                                        AircraftData.Database.PlaneInfoBulkInsertOrUpdateIfNewer(this, winners);
+                                        // update position database if enabled (otherwise valid older reports stay eligible for history)
                                         if (Arguments.KeepHistory)
                                             AircraftPositionData.Database.PlaneInfoBulkInsertOrUpdateIfNewer(planes);
                                         st.Stop();
