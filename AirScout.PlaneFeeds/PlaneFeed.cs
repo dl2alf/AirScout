@@ -92,7 +92,8 @@ namespace AirScout.PlaneFeeds
                             try
                             {
                                 Status = STATUS.OK;
-                                int interval = Arguments.Interval;
+                                // floor the polling interval at 1 s so a zero interval cannot hammer the feed
+                                int interval = Math.Max(1, Arguments.Interval);
                                 // build arguments
                                 PlaneFeedPluginArgs feedargs = new PlaneFeedPluginArgs();
                                 feedargs.AppDirectory = Arguments.AppDirectory;
@@ -590,6 +591,13 @@ namespace AirScout.PlaneFeeds
                                 this.ReportProgress((int)PROGRESS.ERROR, "Plane Feed Execption: " + ex.Message);
                                 Log.WriteMessage(ex.ToString(), LogLevel.Error);
                                 Console.WriteLine("Plane Feed Execption: " + ex.ToString(), LogLevel.Error);
+                                // wait at least the (floored) interval before retrying the start procedure
+                                int i = 0;
+                                while (!CancellationPending && (i < Math.Max(1, Arguments.Interval)))
+                                {
+                                    Thread.Sleep(1000);
+                                    i++;
+                                }
                             }
                         }
                         while (!this.CancellationPending);
