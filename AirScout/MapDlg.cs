@@ -3901,6 +3901,13 @@ namespace AirScout
             // stop background threads
             Say("Waiting for background threads to close....");
             StopAllBackgroundWorkers();
+            // stop the elevation database updaters too, so that a database delete/clear issued from the options dialog
+            // cannot race them; they are restarted with all other background workers when the dialog is closed
+            StopBackgroundworker(bw_GLOBEUpdater, nameof(bw_GLOBEUpdater), 1, 5);
+            StopBackgroundworker(bw_SRTM3Updater, nameof(bw_SRTM3Updater), 2, 5);
+            StopBackgroundworker(bw_SRTM1Updater, nameof(bw_SRTM1Updater), 3, 5);
+            StopBackgroundworker(bw_ASTER3Updater, nameof(bw_ASTER3Updater), 4, 5);
+            StopBackgroundworker(bw_ASTER1Updater, nameof(bw_ASTER1Updater), 5, 5);
             // save current settings
             SaveUserSettings();
             // show options dialog
