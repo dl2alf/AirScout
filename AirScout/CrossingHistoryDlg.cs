@@ -308,32 +308,23 @@ namespace AirScout
             if (Crossings.Count() <= 0)
                 return;
             tsl_Main.Text = "Checking ambiguous crossings...";
+            // partition the crossings into groups separated by gaps strictly greater than the configured gap
+            // mark every member of a group as ambiguous iff its group contains at least two different planes (also the last group)
             int start = 0;
-            Dictionary<string, PlaneInfo> p = new Dictionary<string, PlaneInfo>();
-            for (int i = 1; i < Crossings.Count; i++)
+            for (int i = 1; i <= Crossings.Count; i++)
             {
-//                if ((Crossings[i].Call == "DLH2LJ") && (Crossings[i].Time.Day == 26))
-//                    Console.WriteLine("");
-                Crossings[i].Ambiguous = false;
-                PlaneInfo pl = null;
-                if (!p.TryGetValue(Crossings[i].Hex, out pl))
-                    p.Add(Crossings[i].Hex, Crossings[i]);
-                if (((Crossings[i].Time - Crossings[i - 1].Time).TotalSeconds > (double)Properties.Settings.Default.Analysis_CrossingHistory_AmbigousGap) || (i >= Crossings.Count - 1))
+                if ((i == Crossings.Count) || ((Crossings[i].Time - Crossings[i - 1].Time).TotalSeconds > (double)Properties.Settings.Default.Analysis_CrossingHistory_AmbigousGap))
                 {
-                    // gap detected
-                    if (p.Count > 1)
-                    {
-                        // multiple planes detected --> mark all as ambiguous
-                        for (int j = start; j <= i - 1; j++)
-                            Crossings[j].Ambiguous = true;
-                    }
-                    // reset all and start new crossing
-                    p.Clear();
+                    // gap detected --> check group [start .. i-1]
+                    HashSet<string> hexes = new HashSet<string>();
+                    for (int j = start; j < i; j++)
+                        hexes.Add(Crossings[j].Hex);
+                    for (int j = start; j < i; j++)
+                        Crossings[j].Ambiguous = hexes.Count > 1;
+                    // start new crossing
                     start = i;
                 }
             }
-            // mark last plane as ambiguous in any case
-            Crossings[Crossings.Count - 1].Ambiguous = true;
             CultureInfo uiculture = CultureInfo.CurrentUICulture;
             SaveFileDialog Dlg = new SaveFileDialog();
             Dlg.AddExtension = true;
