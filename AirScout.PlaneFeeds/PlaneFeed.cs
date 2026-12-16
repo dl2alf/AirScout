@@ -328,7 +328,7 @@ namespace AirScout.PlaneFeeds
                                                     plane.Type = "[unknown]";
                                                     plane.Model = "[unknown]";
                                                     plane.Manufacturer = "[unknown]";
-                                                    plane.Category = PLANECATEGORY.NONE;
+                                                    // keep the wake category reported by the feed (emitter category), if any
                                                 }
                                             }
                                             // try to recover type info from database if check fails or unknown
@@ -340,15 +340,20 @@ namespace AirScout.PlaneFeeds
                                                 {
                                                     plane.Manufacturer = td.Manufacturer;
                                                     plane.Model = td.Model;
-                                                    plane.Category = td.Category;
+                                                    // prefer a known canonical category, otherwise keep the emitter category
+                                                    if (td.Category != PLANECATEGORY.NONE)
+                                                        plane.Category = td.Category;
                                                 }
                                                 else
                                                 {
                                                     plane.Manufacturer = "[unknown]";
                                                     plane.Model = "[unknown]";
-                                                    plane.Category = PLANECATEGORY.NONE;
+                                                    // keep the wake category reported by the feed (emitter category), if any
                                                 }
                                             }
+                                            // do correction of A380 as "SuperHeavy" is not supported by the emitter categories (applied last)
+                                            if (plane.Type == "A388")
+                                                plane.Category = PLANECATEGORY.SUPERHEAVY;
                                             // remove manufacturer info if part of model description
                                             if (plane.Model.StartsWith(plane.Manufacturer))
                                                 plane.Model = plane.Model.Remove(0, plane.Manufacturer.Length).Trim();

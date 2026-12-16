@@ -569,13 +569,13 @@ namespace AirScout.PlaneFeeds.Plugin.Dump1090
                         // get category
                         if (ac.WakeTurbulenceCategory == "A1")
                             plane.Category = 1;
-                        if (ac.WakeTurbulenceCategory == "A2")
+                        else if (ac.WakeTurbulenceCategory == "A2")
                             plane.Category = 1;
-                        if (ac.WakeTurbulenceCategory == "A3")
+                        else if (ac.WakeTurbulenceCategory == "A3")
                             plane.Category = 2;
-                        if (ac.WakeTurbulenceCategory == "A4")
+                        else if (ac.WakeTurbulenceCategory == "A4")
                             plane.Category = 2;
-                        if (ac.WakeTurbulenceCategory == "A5")
+                        else if (ac.WakeTurbulenceCategory == "A5")
                             plane.Category = 3;
                         else plane.Category = 0;
 

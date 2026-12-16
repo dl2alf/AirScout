@@ -567,6 +567,19 @@ namespace AirScout.PlaneFeeds.Plugin.Readsb
                             continue;
                         }
 
+                        // get category
+                        if (ac.WakeTurbulenceCategory == "A1")
+                            plane.Category = 1;
+                        else if (ac.WakeTurbulenceCategory == "A2")
+                            plane.Category = 1;
+                        else if (ac.WakeTurbulenceCategory == "A3")
+                            plane.Category = 2;
+                        else if (ac.WakeTurbulenceCategory == "A4")
+                            plane.Category = 2;
+                        else if (ac.WakeTurbulenceCategory == "A5")
+                            plane.Category = 3;
+                        else plane.Category = 0;
+
                         // add plane to list
                         planes.Add(plane);
 
