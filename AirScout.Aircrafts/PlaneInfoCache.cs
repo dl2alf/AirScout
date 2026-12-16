@@ -11,6 +11,29 @@ namespace AirScout.Aircrafts
     public class PlaneInfoCache : SortedDictionary<string, PlaneInfo>
     {
 
+        private static double TrackTurn(double oldtrack, double newtrack)
+        {
+            // returns the signed shortest turn from oldtrack to newtrack [-180..+180)
+            // e.g. 350deg --> 10deg = +20deg, 10deg --> 350deg = -20deg
+            double turn = (newtrack - oldtrack) % 360.0;
+            if (turn < -180.0)
+                turn += 360.0;
+            if (turn >= 180.0)
+                turn -= 360.0;
+            return turn;
+        }
+
+        private static double NormalizeTrack(double track)
+        {
+            // normalizes a track to [0..360)
+            double t = track % 360.0;
+            if (t < 0)
+                t += 360.0;
+            if (t >= 360.0)
+                t = 0;
+            return t;
+        }
+
         public int InsertOrUpdateIfNewer (PlaneInfo plane)
         {
             int i = 0;
@@ -149,7 +172,8 @@ namespace AirScout.Aircrafts
                 if ((oldtimediff > 0) && (newtimediff > 0))
                 {
                     alt = (plane.Alt - plane.OldAlt) / oldtimediff * newtimediff + plane.Alt;
-                    track = (plane.Track - plane.OldTrack) / oldtimediff * newtimediff + plane.Track;
+                    // extrapolate the shortest turn (also through north) and normalize to [0..360)
+                    track = NormalizeTrack(TrackTurn(plane.OldTrack, plane.Track) / oldtimediff * newtimediff + plane.Track);
                     speed = (plane.Speed - plane.OldSpeed) / oldtimediff * newtimediff + plane.Speed;
                 }
                 else
@@ -166,7 +190,7 @@ namespace AirScout.Aircrafts
 
             // do plausibility check of calculated new absolute values
             if ((alt > 0) && (alt <= 50000) &&
-                (track > 0) && (track <= 360) &&
+                (track >= 0) && (track < 360) &&
                 (speed > 0) && (speed <= 700))
             {
                 // change speed to km/h
@@ -180,7 +204,8 @@ namespace AirScout.Aircrafts
                 // should be well inside the bounds
                 // a plane cannot move to a position to where it is not pointing to
                 double calctrack = LatLon.Bearing(info.Lat, info.Lon, newpos.Lat, newpos.Lon);
-                if (Math.Abs(info.Track - calctrack) < 45)
+                // use circular separation (e.g. 355deg and 5deg are 10deg apart)
+                if (Math.Abs(TrackTurn(info.Track, calctrack)) < 45)
                 {
                     // valid --> use the calculated values
                     info.Lat = newpos.Lat;
@@ -239,7 +264,8 @@ namespace AirScout.Aircrafts
                         if ((oldtimediff > 0) && (newtimediff > 0))
                         {
                             double newalt = (plane.Alt - plane.OldAlt) / oldtimediff * newtimediff + plane.Alt;
-                            double newtrack = (plane.Track - plane.OldTrack) / oldtimediff * newtimediff + plane.Track;
+                            // extrapolate the shortest turn (also through north) and normalize to [0..360)
+                            double newtrack = NormalizeTrack(TrackTurn(plane.OldTrack, plane.Track) / oldtimediff * newtimediff + plane.Track);
                             double newspeed = (plane.Speed - plane.OldSpeed) / oldtimediff * newtimediff + plane.Speed;
 
                             /*
@@ -265,7 +291,7 @@ namespace AirScout.Aircrafts
 
                             // do plausibility check of calculated values
                             if ((newalt > 0) && (newalt < 50000) &&
-                                (newtrack > 0) && (newtrack < 360) &&
+                                (newtrack >= 0) && (newtrack < 360) &&
                                 (newspeed > 0) && (newspeed < 700))
                             {
                                 info.Alt = newalt;
