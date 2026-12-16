@@ -728,12 +728,13 @@ namespace ScoutBase.Elevation
                 if (td != null)
                 {
                     // maintain cache size --> remove 
-                    if (cache.Count > GetCacheSize(model))
+                    // plain FIFO bounded at cache size: evict the oldest tile when full, then always store the new one
+                    if (GetCacheSize(model) > 0)
                     {
-                        cache.RemoveAt(0);
-                    }
-                    else
-                    {
+                        if (cache.Count >= GetCacheSize(model))
+                        {
+                            cache.RemoveAt(0);
+                        }
                         cache.Add(loc, td);
                     }
                 }
