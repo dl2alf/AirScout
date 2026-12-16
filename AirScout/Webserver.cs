@@ -213,6 +213,10 @@ namespace AirScout
             short elv = ElevationData.Database.ElvMissingFlag;
             // try to get elevation data from distinct elevation model
             // start with detailed one
+            if (Properties.Settings.Default.Elevation_ASTER1_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
+                elv = ElevationData.Database[lat, lon, ELEVATIONMODEL.ASTER1, false];
+            if (Properties.Settings.Default.Elevation_ASTER3_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
+                elv = ElevationData.Database[lat, lon, ELEVATIONMODEL.ASTER3, false];
             if (Properties.Settings.Default.Elevation_SRTM1_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
                 elv = ElevationData.Database[lat, lon, ELEVATIONMODEL.SRTM1, false];
             if (Properties.Settings.Default.Elevation_SRTM3_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
@@ -378,6 +382,32 @@ namespace AirScout
             ElvMinMaxInfo elv = new ElvMinMaxInfo();
             // try to get elevation data from distinct elevation model
             // start with detailed one
+            if (Properties.Settings.Default.Elevation_ASTER1_Enabled && (elv.MaxElv == ElevationData.Database.ElvMissingFlag))
+            {
+                ElvMinMaxInfo info = ElevationData.Database.GetMaxElvLoc(loc, ELEVATIONMODEL.ASTER1, false);
+                if (info != null)
+                {
+                    elv.MaxLat = info.MaxLat;
+                    elv.MaxLon = info.MaxLon;
+                    elv.MaxElv = info.MaxElv;
+                    elv.MinLat = info.MinLat;
+                    elv.MinLon = info.MinLon;
+                    elv.MinElv = info.MinElv;
+                }
+            }
+            if (Properties.Settings.Default.Elevation_ASTER3_Enabled && (elv.MaxElv == ElevationData.Database.ElvMissingFlag))
+            {
+                ElvMinMaxInfo info = ElevationData.Database.GetMaxElvLoc(loc, ELEVATIONMODEL.ASTER3, false);
+                if (info != null)
+                {
+                    elv.MaxLat = info.MaxLat;
+                    elv.MaxLon = info.MaxLon;
+                    elv.MaxElv = info.MaxElv;
+                    elv.MinLat = info.MinLat;
+                    elv.MinLon = info.MinLon;
+                    elv.MinElv = info.MinElv;
+                }
+            }
             if (Properties.Settings.Default.Elevation_SRTM1_Enabled && (elv.MaxElv == ElevationData.Database.ElvMissingFlag))
             {
                 ElvMinMaxInfo info = ElevationData.Database.GetMaxElvLoc(loc, ELEVATIONMODEL.SRTM1, false);
