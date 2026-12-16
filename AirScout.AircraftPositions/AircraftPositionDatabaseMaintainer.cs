@@ -61,6 +61,19 @@ namespace AirScout.AircraftPositions
                 try
                 {
                     this.ReportProgress(0, "Maintaining database...");
+                    // remove expired entries first
+                    try
+                    {
+                        // check and remove oldest entries
+                        DateTime olderthan = DateTime.UtcNow - new TimeSpan(StartOptions.Database_MaxDaysLifetime, 0, 0, 0);
+                        // remove oldest entries from database
+                        this.ReportProgress(0, "Cleaning up aircraft positions...");
+                        AircraftPositionData.Database.AircraftPositionBulkDeleteOlderThan(olderthan);
+                    }
+                    catch (Exception ex)
+                    {
+                        this.ReportProgress(-1, ex.ToString());
+                    }
                     try
                     {
                         // check database entry count and remove oldest entries
@@ -68,11 +81,15 @@ namespace AirScout.AircraftPositions
                         if (this.CancellationPending)
                             break;
                         // check against limit
-                        if (count > StartOptions.Database_MaxCount)
+                        // trim the whole surplus within this pass in bounded batches of max. 1000 entries, oldest first
+                        while (!this.CancellationPending && (count > StartOptions.Database_MaxCount))
                         {
                             // remove oldest entries from database
                             this.ReportProgress(0, "Exceeding database entries count limit, removing entries...");
-                            AircraftPositionData.Database.AircraftPositionBulkDeleteFirst(1000);
+                            int deleted = AircraftPositionData.Database.AircraftPositionBulkDeleteOldest((int)Math.Min(count - StartOptions.Database_MaxCount, 1000));
+                            if (deleted <= 0)
+                                break;
+                            count = AircraftPositionData.Database.AircraftPositionCount();
                         }
                     }
                     catch (Exception ex)
@@ -86,31 +103,19 @@ namespace AirScout.AircraftPositions
                         // neeeds pragma auto_vacuum to be set to full
                         // delete an amount of entries from AircraftPositions table and let auto_vacuum do the rest
                         // keep last reported size in memory trigger deletion only if size is increasing again
-                        double size = AircraftPositionData.Database.GetDBSize();
-                        // check against last reported size
-                        if (size > DBLastSize)
+                        // evaluate the current occupied size (page count minus free pages) on every pass
+                        // instead of gating with a historical peak of the file size
+                        double size = AircraftPositionData.Database.AircraftPositionGetOccupiedSize();
+                        // keep last reported size
+                        DBLastSize = size;
+                        while (!this.CancellationPending && (size > StartOptions.Database_MaxSize))
                         {
-                            // keep last reported size
-                            DBLastSize = size;
-                            if (DBLastSize > StartOptions.Database_MaxSize)
-                            {
-                                // remove first 1000 entries from database
-                                this.ReportProgress(0, "Exceeding database size limit, removing entries...");
-                                AircraftPositionData.Database.AircraftPositionBulkDeleteFirst(1000);
-                            }
+                            // remove oldest 1000 entries from database
+                            this.ReportProgress(0, "Exceeding database size limit, removing entries...");
+                            if (AircraftPositionData.Database.AircraftPositionBulkDeleteOldest(1000) <= 0)
+                                break;
+                            size = AircraftPositionData.Database.AircraftPositionGetOccupiedSize();
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        this.ReportProgress(-1, ex.ToString());
-                    }
-                    try
-                    {
-                        // check and remove oldest entries
-                        DateTime olderthan = DateTime.UtcNow - new TimeSpan(StartOptions.Database_MaxDaysLifetime, 0, 0, 0);
-                        // remove oldest entries from database
-                        this.ReportProgress(0, "Cleaning up aircraft positions...");
-                        AircraftPositionData.Database.AircraftPositionBulkDeleteOlderThan(olderthan);
                     }
                     catch (Exception ex)
                     {

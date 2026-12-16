@@ -11,6 +11,39 @@ namespace AirScout.Aircrafts
     public class PlaneInfoCache : SortedDictionary<string, PlaneInfo>
     {
 
+        private static double TrackTurn(double oldtrack, double newtrack)
+        {
+            // returns the signed shortest turn from oldtrack to newtrack [-180..+180)
+            // e.g. 350deg --> 10deg = +20deg, 10deg --> 350deg = -20deg
+            double turn = (newtrack - oldtrack) % 360.0;
+            if (turn < -180.0)
+                turn += 360.0;
+            if (turn >= 180.0)
+                turn -= 360.0;
+            return turn;
+        }
+
+        private static double TransportTrack(double lat, double lon, LatLon.GPoint newpos, double track, double dist)
+        {
+            // returns the local course at newpos when following the great circle
+            // which starts at (lat, lon) with initial course track
+            // the course changes along a great circle, so the initial course is not valid at newpos
+            if ((newpos == null) || (dist == 0))
+                return track;
+            return NormalizeTrack(LatLon.Bearing(newpos.Lat, newpos.Lon, lat, lon) + 180.0);
+        }
+
+        private static double NormalizeTrack(double track)
+        {
+            // normalizes a track to [0..360)
+            double t = track % 360.0;
+            if (t < 0)
+                t += 360.0;
+            if (t >= 360.0)
+                t = 0;
+            return t;
+        }
+
         public int InsertOrUpdateIfNewer (PlaneInfo plane)
         {
             int i = 0;
@@ -22,7 +55,8 @@ namespace AirScout.Aircrafts
                 if (!this.TryGetValue(plane.Hex, out oldplane))
                 {
                     // not found --> add plane
-                    this.Add(plane.Hex, plane);
+                    // store an owned copy, later updates must not modify the caller's report
+                    this.Add(plane.Hex, new PlaneInfo(plane));
                     i = 1;
                 }
                 else
@@ -149,7 +183,8 @@ namespace AirScout.Aircrafts
                 if ((oldtimediff > 0) && (newtimediff > 0))
                 {
                     alt = (plane.Alt - plane.OldAlt) / oldtimediff * newtimediff + plane.Alt;
-                    track = (plane.Track - plane.OldTrack) / oldtimediff * newtimediff + plane.Track;
+                    // extrapolate the shortest turn (also through north) and normalize to [0..360)
+                    track = NormalizeTrack(TrackTurn(plane.OldTrack, plane.Track) / oldtimediff * newtimediff + plane.Track);
                     speed = (plane.Speed - plane.OldSpeed) / oldtimediff * newtimediff + plane.Speed;
                 }
                 else
@@ -166,11 +201,12 @@ namespace AirScout.Aircrafts
 
             // do plausibility check of calculated new absolute values
             if ((alt > 0) && (alt <= 50000) &&
-                (track > 0) && (track <= 360) &&
+                (track >= 0) && (track < 360) &&
                 (speed > 0) && (speed <= 700))
             {
                 // change speed to km/h
-                speed_kmh = UnitConverter.kts_kmh(speed);
+                // integrate the linear speed ramp: use the mean of initial and terminal speed over the timespan
+                speed_kmh = UnitConverter.kts_kmh((plane.Speed + speed) / 2);
                 // calculate distance after timespan
                 dist = speed_kmh * (at - info.Time).TotalHours;
                 // estimate new position 
@@ -180,13 +216,15 @@ namespace AirScout.Aircrafts
                 // should be well inside the bounds
                 // a plane cannot move to a position to where it is not pointing to
                 double calctrack = LatLon.Bearing(info.Lat, info.Lon, newpos.Lat, newpos.Lon);
-                if (Math.Abs(info.Track - calctrack) < 45)
+                // use circular separation (e.g. 355deg and 5deg are 10deg apart)
+                if (Math.Abs(TrackTurn(info.Track, calctrack)) < 45)
                 {
                     // valid --> use the calculated values
+                    // transport the course along the great circle to the new position
+                    info.Track = TransportTrack(info.Lat, info.Lon, newpos, track, dist);
                     info.Lat = newpos.Lat;
                     info.Lon = newpos.Lon;
                     info.Alt = alt;
-                    info.Track = track;
                     info.Speed = speed;
                     info.Time = at;
 
@@ -202,6 +240,8 @@ namespace AirScout.Aircrafts
             dist = speed_kmh * (at - info.Time).TotalHours;
             // estimate new position 
             newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, dist);
+            // transport the course along the great circle to the new position
+            info.Track = TransportTrack(info.Lat, info.Lon, newpos, info.Track, dist);
             info.Lat = newpos.Lat;
             info.Lon = newpos.Lon;
             info.Time = at;
@@ -239,7 +279,8 @@ namespace AirScout.Aircrafts
                         if ((oldtimediff > 0) && (newtimediff > 0))
                         {
                             double newalt = (plane.Alt - plane.OldAlt) / oldtimediff * newtimediff + plane.Alt;
-                            double newtrack = (plane.Track - plane.OldTrack) / oldtimediff * newtimediff + plane.Track;
+                            // extrapolate the shortest turn (also through north) and normalize to [0..360)
+                            double newtrack = NormalizeTrack(TrackTurn(plane.OldTrack, plane.Track) / oldtimediff * newtimediff + plane.Track);
                             double newspeed = (plane.Speed - plane.OldSpeed) / oldtimediff * newtimediff + plane.Speed;
 
                             /*
@@ -265,7 +306,7 @@ namespace AirScout.Aircrafts
 
                             // do plausibility check of calculated values
                             if ((newalt > 0) && (newalt < 50000) &&
-                                (newtrack > 0) && (newtrack < 360) &&
+                                (newtrack >= 0) && (newtrack < 360) &&
                                 (newspeed > 0) && (newspeed < 700))
                             {
                                 info.Alt = newalt;
@@ -313,11 +354,15 @@ namespace AirScout.Aircrafts
 
                     // --> estimate new position using speed and track
                     // change speed to km/h
-                    double speed = info.Speed_kmh;
+                    // integrate the linear speed ramp: use the mean of initial and terminal speed over the timespan
+                    // (info.Speed equals plane.Speed when no extrapolated speed was accepted)
+                    double speed = UnitConverter.kts_kmh((plane.Speed + info.Speed) / 2);
                     // calculate distance after timespan
                     double dist = speed * (at - info.Time).TotalHours;
                     // estimate new position 
                     LatLon.GPoint newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, dist);
+                    // transport the course along the great circle to the new position
+                    info.Track = TransportTrack(info.Lat, info.Lon, newpos, info.Track, dist);
                     info.Lat = newpos.Lat;
                     info.Lon = newpos.Lon;
                     info.Time = at;

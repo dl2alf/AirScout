@@ -35,7 +35,8 @@ namespace LibADSB
         {
             get
             {
-				if (this.FormatTypeCode < 20)
+				// barometric altitude (TC 9..18) and GNSS height (TC 20..22) use the same Q/Gillham encoding
+				if (this.FormatTypeCode <= 22)
 				{ 
 					// barometric altitude
 					bool Qbit = (altitude_encoded&0x10)!=0;
@@ -43,7 +44,8 @@ namespace LibADSB
 					if (Qbit)
 					{ // altitude reported in 25ft increments
 						N = (altitude_encoded & 0xF) | ((altitude_encoded & 0xFE0) >> 1);
-						return (int)((25 * N - 1000) + 0.5);
+						// exact integer value (rounding of negative values toward zero is avoided)
+						return 25 * N - 1000;
 					}
 					else
 					{ // altitude is above 50175ft, so we use 100ft increments
@@ -257,6 +259,9 @@ namespace LibADSB
 
 		    altitude_encoded = (short) (((msg[1]<<4)|((msg[2]>>4)&0xF))&0xFFF);
 		    altitude_available = altitude_encoded != 0;
+		    // Gillham coded altitude (Q bit not set): only legal 100ft Gray patterns of C1 C2 C4 are valid
+		    if (altitude_available && ((altitude_encoded & 0x10) == 0) && !IsLegalGillham100(altitude_encoded))
+			    altitude_available = false;
 
 		    time_flag = ((msg[2]>>3)&0x1) == 1;
 		    cpr_format = ((msg[2]>>2)&0x1) == 1;
@@ -287,7 +292,7 @@ namespace LibADSB
 	     * @param Rlat Even or odd Rlat value (CPR internal)
 	     * @return the number of even longitude zones at a latitude
 	     */
-	    private double NL(double Rlat) 
+	    internal double NL(double Rlat) 
         {
 		    if (Rlat == 0) return 59;
 		    else if (Math.Abs(Rlat) == 87) return 2;
@@ -354,6 +359,10 @@ namespace LibADSB
 		    if (Rlat0 <= -270 && Rlat0 >= -360) Rlat0 += 360;
 		    if (Rlat1 <= -270 && Rlat1 >= -360) Rlat1 += 360;
 
+		    // reject impossible latitudes (pair of messages which do not belong together)
+		    if ((Rlat0 < -90) || (Rlat0 > 90) || (Rlat1 < -90) || (Rlat1 > 90))
+			    throw new BadFormatException("Decoded latitude is outside -90..+90 deg, messages do not belong together.");
+
 		    // ensure that the number of even longitude zones are equal
 		    if (NL(Rlat0) != NL(Rlat1))
 			    throw new PositionStraddleException(
@@ -396,6 +405,9 @@ namespace LibADSB
         {
 		    if (!horizontal_position_available)
 			    throw new MissingInformationException("No position information available!");
+		    // validate reference position
+		    if (double.IsNaN(ref_lat) || double.IsNaN(ref_lon) || (ref_lat < -90) || (ref_lat > 90) || (ref_lon < -180) || (ref_lon > 180))
+			    throw new IllegalArgumentException("Invalid reference position for local decoding.");
 		
 		    // latitude zone size
 		    double Dlat = IsOddFormat ? 360.0/59.0 : 360.0/60.0;
@@ -420,7 +432,27 @@ namespace LibADSB
     //		System.out.println("Loc: EncLon: "+CPREncodedLon+
     //				" m: "+m+" Dlon: "+Dlon+ " Rlon2: "+Rlon2);
 		
+		    // reject a decoded latitude past a pole
+		    if ((Rlat < -90) || (Rlat > 90))
+			    throw new BadFormatException("Locally decoded latitude is outside -90..+90 deg.");
+		    // normalize longitude to -180..+180
+		    Rlon = mod(Rlon + 180.0, 360.0) - 180.0;
+
 		    return new double[] {Rlat,Rlon}; 
+	    }
+
+	    /**
+	     * Checks the 100ft part (C1 C2 C4) of a Gillham coded altitude
+	     * Only the Gray codes of 1..5 (100ft steps) are legal, C1 = C2 = C4 = 0 and the codes 5 and 6 are illegal
+	     * (see FlightAware dump1090 mode_ac.c, ModeAToModeC)
+	     */
+	    private static bool IsLegalGillham100(int encoded)
+	    {
+		    int C1 = (0x800 & encoded) >> 11;
+		    int C2 = (0x200 & encoded) >> 9;
+		    int C4 = (0x080 & encoded) >> 7;
+		    int bin = grayToBin(C1 << 2 | C2 << 1 | C4, 3);
+		    return (bin == 1) || (bin == 2) || (bin == 3) || (bin == 4) || (bin == 7);
 	    }
 
 	    /**

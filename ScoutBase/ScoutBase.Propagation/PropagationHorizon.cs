@@ -42,6 +42,8 @@ namespace ScoutBase.Propagation
         public double QRG { get; set; }
         public double F1_Clearance { get; set; }
         public double Radius { get; set; }
+        // the near field suppression [m] the horizon was calculated with, part of the key
+        public double NearField { get; set; }
         public HorizonPoint[] Horizon {get; set;}
 
         // MEMBERS ONLY TO STORE STATUS TEMPORARLY --> NOT STORED IN DATABASE
@@ -78,7 +80,7 @@ namespace ScoutBase.Propagation
             Valid = true;
             if (LocalObstruction == null)
                 return;
-            for (int i = 0; i > 360; i++)
+            for (int i = 0; i < 360; i++)
             {
                 if ((Horizon[i] != null) && (Horizon[i].Epsmin < LocalObstruction.GetObstruction(h, i)))
                     LocalObstructed = true;
@@ -93,7 +95,7 @@ namespace ScoutBase.Propagation
                 return;
             if (LocalObstruction == null)
                 return;
-            for (int i = 0; i > 360; i++)
+            for (int i = 0; i < 360; i++)
             {
                 if ((Horizon[i] != null) && (Horizon[i].Epsmin < LocalObstruction.GetObstruction(h, i)))
                     LocalObstructed = true;
@@ -130,7 +132,7 @@ namespace ScoutBase.Propagation
                 return;
             if (LocalObstruction == null)
                 return;
-            for (int i = 0; i > 360; i++)
+            for (int i = 0; i < 360; i++)
             {
                 if ((Horizon[i] != null) && (Horizon[i].Epsmin < LocalObstruction.GetObstruction(h, i)))
                     LocalObstructed = true;
@@ -154,6 +156,8 @@ namespace ScoutBase.Propagation
         {
             HorizonPoint hp = new HorizonPoint();
             stepwidth = stepwidth / 1000.0;
+            // the F1 radius is largest at the midpoint, so this height bounds all remaining samples including clearance
+            double maxheight = maxelv + ScoutBase.Core.Propagation.F1Radius(freq, dist / 2, dist / 2) * f1_clearance;
             double d = 0;
             for (int i = 0; i < elv.Length; i++)
             {
@@ -172,7 +176,7 @@ namespace ScoutBase.Propagation
                 }
                 if (maxelv > 0)
                 {
-                    double epsmax = ScoutBase.Core.Propagation.EpsilonFromHeights(h1, d, maxelv, re);
+                    double epsmax = ScoutBase.Core.Propagation.EpsilonFromHeights(h1, d, maxheight, re);
                     if (epsmax < hp.Epsmin)
                     {
                         Array.Resize<short>(ref elv, i);

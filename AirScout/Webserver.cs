@@ -437,15 +437,54 @@ namespace AirScout
             return json;
         }
 
-        private string DeliverPlanes(string tmpdir)
+        private string DeliverPlanes(List<PlaneInfo> allplanes)
         {
-            string json = "";
-            var fs = File.OpenRead(tmpdir + Path.DirectorySeparatorChar + "planes.json");
-            using (StreamReader sr = new StreamReader(fs))
+            // compute the payload at request time from the live plane cache (planes within TTL at request UTC)
+            // do not serve a persisted planes.json from the tmp directory, which may be stale or from a previous run
+            // keep FR24 wire format version 1 and return an empty valid payload if no plane is eligible
+            if (allplanes == null)
+                allplanes = new List<PlaneInfo>();
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"full_count\":" + allplanes.Count.ToString() + ",\"version\":1");
+            DateTime sTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            int i = 0;
+            foreach (PlaneInfo info in allplanes)
             {
-                json = sr.ReadToEnd();
+                string index = "\"" + i.ToString("x8") + "\"";
+                string hex = "\"" + info.Hex + "\"";
+                string lat = info.Lat.ToString("F4", CultureInfo.InvariantCulture);
+                string lon = info.Lon.ToString("F4", CultureInfo.InvariantCulture);
+                string track = info.Track.ToString("F0", CultureInfo.InvariantCulture);
+                string alt = info.Alt.ToString("F0", CultureInfo.InvariantCulture);
+                string speed = info.Speed.ToString("F0", CultureInfo.InvariantCulture);
+                string type = "\"" + info.Type + "\"";
+                string reg = "\"" + info.Reg + "\"";
+                string time = ((long)(info.Time - sTime).TotalSeconds).ToString();
+                string call = "\"" + info.Call + "\"";
+                sb.Append("," + index + ":[" +
+                    hex + "," +
+                    lat + "," +
+                    lon + "," +
+                    track + "," +
+                    alt + "," +
+                    speed + "," +
+                    "\"\"" + "," +
+                    "\"\"" + "," +
+                    type + "," +
+                    reg + "," +
+                    time + "," +
+                    "\"\"" + "," +
+                    "\"\"" + "," +
+                    "\"\"" + "," +
+                    "0" + "," +
+                    "0" + "," +
+                    call + "," +
+                    "0" +
+                    "]");
+                i++;
             }
-            return json;
+            sb.Append("}");
+            return sb.ToString();
         }
 
         private string DeliverVersion(string paramstr)
@@ -1158,7 +1197,7 @@ namespace AirScout
             // check for content delivery request
             else if (request.RawUrl.ToLower() == "/planes.json")
             {
-                buffer = System.Text.Encoding.UTF8.GetBytes(DeliverPlanes(args.TmpDirectory));
+                buffer = System.Text.Encoding.UTF8.GetBytes(DeliverPlanes(args.AllPlanes));
                 mime = "text/json";
             }
             else if (request.RawUrl.ToLower().StartsWith("/version.json"))

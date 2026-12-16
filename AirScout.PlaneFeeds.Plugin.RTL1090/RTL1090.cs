@@ -359,14 +359,21 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                     // use geometric altitude, if enabled and available
                     if (Settings.UseGeometricAltOnly)
                     {
-                        if (info.GeoMinusBaro != int.MinValue)
+                        // direct geometric height first, then barometric altitude plus geometric correction
+                        if (info.GeoAlt != int.MinValue)
+                            plane.Alt = info.GeoAlt;
+                        else if ((info.BaroAlt != int.MinValue) && (info.GeoMinusBaro != int.MinValue))
                             plane.Alt = info.BaroAlt + info.GeoMinusBaro;
                         else
                             plane.Alt = int.MinValue;
                     }
                     else
                     {
-                        plane.Alt = info.BaroAlt; // + info.GeoMinusBaro;
+                        // barometric altitude preferred, direct geometric height when barometric altitude is absent
+                        if (info.BaroAlt != int.MinValue)
+                            plane.Alt = info.BaroAlt; // + info.GeoMinusBaro;
+                        else
+                            plane.Alt = info.GeoAlt;
                     }
                     plane.Speed = info.Speed;
                     plane.Track = info.Heading;
@@ -458,7 +465,7 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                                 info = "[" + this.GetType().Name + "]: " + msg.RawMessage + "-- > ";
                                 Console.Write(info);
                                 line = info;
-                                info = Decoder.DecodeMessage(msg.RawMessage, msg.TimeStamp, Settings.UseGeometricAltOnly);
+                                info = Decoder.DecodeMessage(msg.RawMessage, msg.TimeStamp);
                                 line = line + info + "\n";
                             }
                             catch (Exception ex)
@@ -522,6 +529,42 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
         {
         }
 
+        // type byte of a Beast frame whose undoubled 0x1A marker was found while reading the previous frame
+        private int BeastPendingType = -1;
+
+        private int ReadBeastByte(Stream stream)
+        {
+            // reads one data byte of a Beast frame
+            // a doubled 0x1A is unstuffed to a single 0x1A data byte
+            // an undoubled 0x1A is the start of a new frame --> keep its type byte and return -1 (resynchronize)
+            int b = stream.ReadByte();
+            if (b < 0)
+                throw new EndOfStreamException();
+            if (b != 0x1A)
+                return b;
+            int c = stream.ReadByte();
+            if (c < 0)
+                throw new EndOfStreamException();
+            if (c == 0x1A)
+                return 0x1A;
+            BeastPendingType = c;
+            return -1;
+        }
+
+        private bool ReadBeastBytes(Stream stream, byte[] buffer, int offset, int count)
+        {
+            // reads count unstuffed data bytes of a Beast frame
+            // returns false if the frame was interrupted by the marker of a new frame
+            for (int i = 0; i < count; i++)
+            {
+                int b = ReadBeastByte(stream);
+                if (b < 0)
+                    return false;
+                buffer[offset + i] = (byte)b;
+            }
+            return true;
+        }
+
         private RTLMessage ReceiveBinaryMsg(Stream stream)
         {
             // read Mode-S beast binary input
@@ -536,22 +579,47 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
             DateTime stop = DateTime.Now;
             do
             {
-                stream.Read(buffer, 0, 1);
-                //                System.Console.WriteLine(BitConverter.ToString(buffer,0,1));
+                // resynchronize at the marker of a new frame found while reading the previous frame
+                if (BeastPendingType >= 0)
+                {
+                    buffer[0] = 0x1A;
+                    buffer[1] = (byte)BeastPendingType;
+                    BeastPendingType = -1;
+                }
+                else
+                {
+                    int b0 = stream.ReadByte();
+                    if (b0 < 0)
+                        throw new EndOfStreamException();
+                    buffer[0] = (byte)b0;
+                    //                System.Console.WriteLine(BitConverter.ToString(buffer,0,1));
+                    if (buffer[0] == 0x1A)
+                    {
+                        // read next character
+                        int b1 = stream.ReadByte();
+                        if (b1 < 0)
+                            throw new EndOfStreamException();
+                        buffer[1] = (byte)b1;
+                    }
+                }
                 if (buffer[0] == 0x1A)
                 {
-                    // read next character
-                    stream.Read(buffer, 1, 1);
                     switch (buffer[1])
                     {
                         case 0x31:
                             // do not decode
+                            // consume timestamp, signal strength and Mode A/C frame (unstuffed)
+                            ReadBeastBytes(stream, buffer, 2, 9);
                             RTL = null;
                             break;
                         case 0x32:
                             // 7 byte short frame
                             // read timestamp
-                            stream.Read(buffer, 2, 6);
+                            if (!ReadBeastBytes(stream, buffer, 2, 6))
+                            {
+                                RTL = null;
+                                break;
+                            }
                             nanosec = ((buffer[4] & 0x3f) << 24) |
                                 (buffer[5] << 16) |
                                 (buffer[6] << 8) |
@@ -568,7 +636,11 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                                 timestamp = DateTime.UtcNow;
                             }
                             // read signal strength
-                            stream.Read(buffer, 8, 1);
+                            if (!ReadBeastBytes(stream, buffer, 8, 1))
+                            {
+                                RTL = null;
+                                break;
+                            }
                             // plausibility check
                             if (Math.Abs((DateTime.Now - timestamp).Seconds) > 10)
                             {
@@ -577,7 +649,11 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                             }
                             signal_strength = buffer[8];
                             // read frame
-                            stream.Read(buffer, 9, 7);
+                            if (!ReadBeastBytes(stream, buffer, 9, 7))
+                            {
+                                RTL = null;
+                                break;
+                            }
                             // convert to AVR string
                             RTL = BitConverter.ToString((byte[])buffer, 9, 7).Replace("-", String.Empty);
                             RTL = "*" + RTL + ";";
@@ -585,7 +661,11 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                         case 0x33:
                             // 14 byte long frame
                             // read timestamp
-                            stream.Read(buffer, 2, 6);
+                            if (!ReadBeastBytes(stream, buffer, 2, 6))
+                            {
+                                RTL = null;
+                                break;
+                            }
                             nanosec = ((buffer[4] & 0x3f) << 24) |
                                 (buffer[5] << 16) |
                                 (buffer[6] << 8) |
@@ -603,10 +683,18 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                                 timestamp = DateTime.UtcNow;
                             }
                             // read signal strength
-                            stream.Read(buffer, 8, 1);
+                            if (!ReadBeastBytes(stream, buffer, 8, 1))
+                            {
+                                RTL = null;
+                                break;
+                            }
                             signal_strength = buffer[8];
                             // read frame
-                            stream.Read(buffer, 9, 14);
+                            if (!ReadBeastBytes(stream, buffer, 9, 14))
+                            {
+                                RTL = null;
+                                break;
+                            }
                             // convert to AVR string
                             RTL = BitConverter.ToString((byte[])buffer, 9, 14).Replace("-", String.Empty);
                             RTL = "*" + RTL + ";";

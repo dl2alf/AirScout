@@ -291,6 +291,23 @@ namespace LibADSB
 	     */
 	    public double[] getGlobalPosition(SurfacePositionMsg other)
         {
+		    // surface CPR covers only a 90 deg quadrant: the hemisphere and the longitude quadrant
+		    // cannot be resolved without a trusted nearby reference position
+		    throw new MissingInformationException("Global surface position decoding requires a reference position.");
+	    }
+
+	    /**
+	     * Global surface position decoding with a trusted nearby reference position.
+	     * The hemisphere is picked from the reference latitude before NL is evaluated,
+	     * the longitude quadrant is picked by circular distance to the reference longitude.
+	     * @param ref_lat latitude of a trusted reference position near the target
+	     *        ref_lon longitude of a trusted reference position near the target
+	     */
+	    public double[] getGlobalPosition(SurfacePositionMsg other, double ref_lat, double ref_lon)
+        {
+		    if (double.IsNaN(ref_lat) || double.IsNaN(ref_lon) || (ref_lat < -90) || (ref_lat > 90) || (ref_lon < -180) || (ref_lon > 180))
+			    throw new IllegalArgumentException("Invalid reference position for global surface decoding.");
+
 		    if (!other.ICAO24.SequenceEqual(ICAO24))
 				    throw new IllegalArgumentException(
 						    string.Format("Transmitter of other message (%s) not equal to this (%s):",
@@ -318,13 +335,24 @@ namespace LibADSB
 		    double Rlat0 = Dlat0 * (mod(j,60)+even.CPREncodedLat/((double)(1<<17)));
 		    double Rlat1 = Dlat1 * (mod(j,59)+odd.CPREncodedLat/((double)(1<<17)));
 
-		    // Southern hemisphere?
-		    if (Rlat0 >= 270 && Rlat0 <= 360) Rlat0 -= 360;
-		    if (Rlat1 >= 270 && Rlat1 <= 360) Rlat1 -= 360;
+		    // pick the hemisphere closest to the reference latitude (0..90 or -90..0)
+		    // -90, 0 and +90 all encode to zero
+		    if (Rlat0 == 0)
+		    {
+			    if (ref_lat < -45) Rlat0 = -90;
+			    else if (ref_lat > 45) Rlat0 = 90;
+		    }
+		    else if ((Rlat0 - ref_lat) > 45) Rlat0 -= 90;
+		    if (Rlat1 == 0)
+		    {
+			    if (ref_lat < -45) Rlat1 = -90;
+			    else if (ref_lat > 45) Rlat1 = 90;
+		    }
+		    else if ((Rlat1 - ref_lat) > 45) Rlat1 -= 90;
 
-		    // Northern hemisphere?
-		    if (Rlat0 <= -270 && Rlat0 >= -360) Rlat0 += 360;
-		    if (Rlat1 <= -270 && Rlat1 >= -360) Rlat1 += 360;
+		    // check that the latitude is in range
+		    if ((Rlat0 < -90) || (Rlat0 > 90) || (Rlat1 < -90) || (Rlat1 > 90))
+			    throw new BadFormatException("Decoded latitude is outside -90..+90 deg.");
 
 		    // ensure that the number of even longitude zones are equal
 		    if (NL(Rlat0) != NL(Rlat1))
@@ -344,13 +372,13 @@ namespace LibADSB
 		    double Rlon0 = Dlon0 * (mod(m,Math.Max(1.0, NL(Rlat0))) + even.CPREncodedLon/((double)(1<<17)));
 		    double Rlon1 = Dlon1 * (mod(m,Math.Max(1.0, NL(Rlat1)-1)) + odd.CPREncodedLon/((double)(1<<17)));
 
-		    // correct longitude
-		    if (Rlon0 < -180 && Rlon0 > -360) Rlon0 += 360;
-		    if (Rlon1 < -180 && Rlon1 > -360) Rlon1 += 360;
-		    if (Rlon0 > 180 && Rlon0 < 360) Rlon0 -= 360;
-		    if (Rlon1 > 180 && Rlon1 < 360) Rlon1 -= 360;
+		    // pick the longitude quadrant closest to the reference longitude (circular distance)
+		    double Rlon = IsOddFormat ? Rlon1 : Rlon0;
+		    Rlon += Math.Floor((ref_lon - Rlon + 45.0) / 90.0) * 90.0;
+		    // normalize to -180..+180
+		    Rlon -= Math.Floor((Rlon + 180.0) / 360.0) * 360.0;
 		
-		    return new double[] {IsOddFormat?Rlat1:Rlat0, IsOddFormat?Rlon1:Rlon0};
+		    return new double[] {IsOddFormat?Rlat1:Rlat0, Rlon};
 	    }
 	
 	    /**
@@ -368,6 +396,9 @@ namespace LibADSB
         {
 		    if (!horizontal_position_available)
 			    throw new MissingInformationException("No position information available!");
+		    // validate reference position
+		    if (double.IsNaN(ref_lat) || double.IsNaN(ref_lon) || (ref_lat < -90) || (ref_lat > 90) || (ref_lon < -180) || (ref_lon > 180))
+			    throw new IllegalArgumentException("Invalid reference position for local decoding.");
 		
 		    // latitude zone size
 		    double Dlat = IsOddFormat ? 90.0/59.0 : 90.0/60.0;
@@ -392,6 +423,12 @@ namespace LibADSB
     //		System.out.println("Loc: EncLon: "+getCPREncodedLongitude()+
     //				" m: "+m+" Dlon: "+Dlon+ " Rlon2: "+Rlon2);
 		
+		    // reject a decoded latitude past a pole
+		    if ((Rlat < -90) || (Rlat > 90))
+			    throw new BadFormatException("Locally decoded latitude is outside -90..+90 deg.");
+		    // normalize longitude to -180..+180
+		    Rlon = mod(Rlon + 180.0, 360.0) - 180.0;
+
 		    return new double[] {Rlat,Rlon}; 
 	    }
 	

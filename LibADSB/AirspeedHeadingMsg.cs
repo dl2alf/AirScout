@@ -177,17 +177,21 @@ namespace LibADSB
 		    heading = (int)(((msg[1]&0x3)<<8 | msg[2]&0xFF) * 360.0/1024.0);
 		
 		    true_airspeed = (msg[3]&0x80)>0;
+		    airspeed_available = true;
 		    airspeed = (short) (((msg[3]&0x7F)<<3 | msg[4]>>5&0x07)-1);
 		    if (airspeed == -1) airspeed_available = false;
-		    if (subtype == 2) airspeed<<=2;
+		    // supersonic is subtype 4 for airspeed messages
+		    if (subtype == 4) airspeed<<=2;
 
 		    vertical_source = (msg[4]&0x10)>0;
 		    vertical_rate_down = (msg[4]&0x08)>0;
 		    vertical_rate = (short) ((((msg[4]&0x07)<<6 | msg[5]>>2&0x3F)-1)<<6);
-		    if (vertical_rate == -1) vertical_rate_info_available = false;
+		    // raw value 0 = not available, test the raw magnitude before bias and scaling
+		    if (((msg[4]&0x07)<<6 | msg[5]>>2&0x3F) == 0) vertical_rate_info_available = false;
 		
 		    geo_minus_baro = (short) (((msg[6]&0x7F)-1)*25);
-		    if (geo_minus_baro == -1) geo_minus_baro_available = false;
+		    // raw value 0 = not available, test the raw magnitude before bias, sign and scaling
+		    if ((msg[6]&0x7F) == 0) geo_minus_baro_available = false;
 		    if ((msg[6]&0x80)>0) geo_minus_baro *= -1;
 	    }
 
