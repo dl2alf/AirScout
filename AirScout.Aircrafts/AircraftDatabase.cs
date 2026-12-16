@@ -727,11 +727,12 @@ namespace AirScout.Aircrafts
         public AircraftTypeDesignator AircraftTypeFindByICAO(string icao)
         {
             // returs entry by search string, latest entry if more than one entry found
+            // entries with a non-empty IATA key (reference data) rank above blank-IATA entries added from plane feeds
             if (String.IsNullOrEmpty(icao))
                 return null;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "SELECT * FROM " + AircraftTypeDesignator.TableName + " WHERE ICAO = '" + icao + "' ORDER BY Lastupdated DESC LIMIT 1";
+                db.DBCommand.CommandText = "SELECT * FROM " + AircraftTypeDesignator.TableName + " WHERE ICAO = '" + icao + "' ORDER BY CASE WHEN IFNULL(IATA, '') = '' THEN 1 ELSE 0 END ASC, Lastupdated DESC LIMIT 1";
                 db.DBCommand.Parameters.Clear();
                 try
                 {
