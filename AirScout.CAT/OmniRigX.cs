@@ -1302,7 +1302,11 @@ namespace AirScout.CAT
             if (SaveTxFrequency > 0)
                 SetTxFrequency(SaveTxFrequency);
 
-            SetSimplexMode(SaveRxFrequency, SaveRigMode);
+            // restore split mode if the rig was in split before entering Doppler tracking
+            if ((SaveRigSplit == RIGSPLIT.SPLITON) && (SaveTxFrequency > 0))
+                SetSplitMode(SaveRxFrequency, SaveTxFrequency, SaveRigMode);
+            else
+                SetSimplexMode(SaveRxFrequency, SaveRigMode);
 
             return true;
         }
