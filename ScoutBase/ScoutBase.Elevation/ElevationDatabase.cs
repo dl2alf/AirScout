@@ -817,15 +817,16 @@ namespace ScoutBase.Elevation
 
         public double GetDefaultStepWidth(ELEVATIONMODEL model)
         {
+            // stepwidths are half the grid cell size, so that samples along N-S and E-W paths do not skip cells
             if (model == ELEVATIONMODEL.SRTM1)
-                return 30;
+                return 15;
             if (model == ELEVATIONMODEL.SRTM3)
-                return 90;
+                return 45;
             if (model == ELEVATIONMODEL.ASTER1)
-                return 30;
+                return 15;
             if (model == ELEVATIONMODEL.ASTER3)
-                return 90;
-            return 1000;
+                return 45;
+            return 500;
         }
 
         #region ElevationTile
@@ -1483,39 +1484,53 @@ namespace ScoutBase.Elevation
             }
             else
             {
-                // create raw elevation buffer first and copy the average to ep
-                short[] raw = new short[ep.Path.Length + avperiod - 1];
-                // put the start value at the half of avperiod back in opposite direction
-                double d = -(avperiod / 2) * stepwidth;
-                // check if elevation database is complete before trying to retrieve elevation path
-                for (int i = 0; i < raw.Length; i++)
+                // at the halved default stepwidth, interleave two copies of the original moving average,
+                // centred half a step apart and keeping the original tap spacing (2 * stepwidth)
+                // the even lane samples the old positions in the same order and with the same arithmetic,
+                // so every old filtered height is preserved; the odd lane adds the half-step centres
+                int stride = (ep.StepWidth == GetDefaultStepWidth(model)) ? 2 : 1;
+                double filterstep = stepwidth * stride;
+                short[] path = new short[ep.Path.Length];
+                for (int phase = 0; phase < Math.Min(stride, ep.Path.Length); phase++)
                 {
-                    LatLon.GPoint gp = LatLon.DestinationPoint(lat1, lon1, ep.Bearing12, d);
-                    // get elevation point with status
-                    // tile will be cached locally for subsequent use
-                    short e = GetElevation(model, gp.Lat, gp.Lon, false);
-                    // set elevation point if valid, else set it to 0
-                    if (e > TileMissingFlag)
+                    int outcount = (ep.Path.Length - phase + stride - 1) / stride;
+                    // create raw elevation buffer first and copy the average to ep
+                    short[] raw = new short[outcount + avperiod - 1];
+                    // put the start value at the half of avperiod back in opposite direction
+                    double d = -(avperiod / 2) * filterstep + phase * stepwidth;
+                    // check if elevation database is complete before trying to retrieve elevation path
+                    for (int i = 0; i < raw.Length; i++)
                     {
-                        raw[i] = e;
+                        LatLon.GPoint gp = LatLon.DestinationPoint(lat1, lon1, ep.Bearing12, d);
+                        // get elevation point with status
+                        // tile will be cached locally for subsequent use
+                        short e = GetElevation(model, gp.Lat, gp.Lon, false);
+                        // set elevation point if valid, else set it to 0
+                        if (e > TileMissingFlag)
+                        {
+                            raw[i] = e;
+                        }
+                        else
+                        {
+                            raw[i] = 0;
+                            // set the tilemissing flag
+                            if (e == TileMissingFlag)
+                                tilemissing = true;
+                        }
+                        d += filterstep;
+                        // abort calculation if called from background worker and cancellation pending
+                        if (caller != null)
+                        {
+                            if (caller.CancellationPending)
+                                return null;
+                        }
                     }
-                    else
-                    {
-                        raw[i] = 0;
-                        // set the tilemissing flag
-                        if (e == TileMissingFlag)
-                            tilemissing = true;
-                    }
-                    d += stepwidth;
-                    // abort calculation if called from background worker and cancellation pending
-                    if (caller != null)
-                    {
-                        if (caller.CancellationPending)
-                            return null;
-                    }
+                    // calculate average and assign it to every stride-th element of ep.Path
+                    short[] averages = MovingAverage(raw, avperiod);
+                    for (int k = 0; k < outcount; k++)
+                        path[phase + k * stride] = averages[k];
                 }
-                // calculate average and assign it to ep.Path
-                ep.Path = MovingAverage(raw, avperiod);
+                ep.Path = path;
             }
             
             // check if database is still complete, could have been changed during background calculation
