@@ -30,6 +30,10 @@ namespace LibADSB
         public DateTime LastPosTimestamp = DateTime.MinValue;
         public bool NICSupplementA = false;
         public int NumPos = 0;
+        // revision of the position, incremented with every accepted position
+        public long PosRevision = 0;
+        // revision of the position which was last emitted successfully
+        public long SentPosRevision = 0;
 
         public string ToCSV()
         {
@@ -68,8 +72,6 @@ namespace LibADSB
 
         // time to live --> remove object after TTL is over
         private int ttl;
-
-        private DateTime lastsend = DateTime.UtcNow;
 
         private Dictionary<string, ADSBInfo> adsbinfos;
 
@@ -188,6 +190,7 @@ namespace LibADSB
                             info.GeoAlt = pos.Altitude;
                     }
                     info.Timestamp = timestamp;
+                    info.PosRevision++;
                     info.NumPos++;
                     Log("DecodeAirbornePositionMsg", "Get local position, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
                     return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " + info.Timestamp.ToString("HH:mm:ss.fff");
@@ -229,6 +232,9 @@ namespace LibADSB
                                     info.GeoAlt = pos.Altitude;
                             }
                             info.LastPosTimestamp = timestamp;
+                            // timestamp the report with the observation time of the accepted position
+                            info.Timestamp = timestamp;
+                            info.PosRevision++;
                             info.NumPos++;
                             Log("DecodeAirbornePositionMsg", "Get global position from odd message, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
                             return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " + info.Timestamp.ToString("HH:mm:ss.fff");
@@ -270,6 +276,9 @@ namespace LibADSB
                             info.GeoAlt = pos.Altitude;
                     }
                     info.LastPosTimestamp = timestamp;
+                    // timestamp the report with the observation time of the accepted position
+                    info.Timestamp = timestamp;
+                    info.PosRevision++;
                     info.NumPos++;
                     Log("DecodeAirbornePositionMsg", "Get global position from even message, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
                     return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " +info.Timestamp.ToString("HH:mm:ss.fff");
@@ -428,8 +437,9 @@ namespace LibADSB
             // return a list of ADSBInfos
             foreach (KeyValuePair<string, ADSBInfo> info in adsbinfos)
             {
-                // check for old entries
-                if (info.Value.Timestamp > lastsend)
+                // check for positions not emitted so far
+                // a position is offered once per revision, also when its metadata gets complete later
+                if (info.Value.PosRevision > info.Value.SentPosRevision)
                 {
                     // check if entry is complete
                     if ((!String.IsNullOrEmpty(info.Value.ICAO24)) &&
@@ -447,10 +457,11 @@ namespace LibADSB
                         )
                     {
                         list.Add(info.Value);
+                        // advance the watermark only after successful emission
+                        info.Value.SentPosRevision = info.Value.PosRevision;
                     }
                 }
             }
-            lastsend = DateTime.UtcNow;
             return list;
         }
     }
