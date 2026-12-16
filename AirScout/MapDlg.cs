@@ -7989,6 +7989,8 @@ namespace AirScout
             if ((sp == null) || (!sp.IsOpen))
                 return "";
             string s = "";
+            // mark timeouts and I/O errors as serial errors so that they count toward the switch-off
+            try
             {
                 sp.WriteLine(command);
                 if (waitanswer)
@@ -7996,6 +7998,14 @@ namespace AirScout
                     s = sp.ReadLine();
                     s = s.Replace("\n", "");
                 }
+            }
+            catch (TimeoutException ex)
+            {
+                throw new TimeoutException("[Serial]: " + ex.Message, ex);
+            }
+            catch (IOException ex)
+            {
+                throw new IOException("[Serial]: " + ex.Message, ex);
             }
             return s;
         }
