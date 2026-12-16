@@ -871,12 +871,14 @@ namespace ScoutBase.Propagation
                         double eps;
                         if (d > nf)
                         {
-                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, d, dist) * f1_clearance;
+                            // second leg: from the sample to the horizon radius
+                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, d, Math.Max(dist - d, 0)) * f1_clearance;
                             eps = ScoutBase.Core.Propagation.EpsilonFromHeights(h, d, ep.Path[i] + f1c, radius);
                         }
                         else
                         {
-                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, nf, dist) * f1_clearance;
+                            // second leg: from the near field distance to the horizon radius
+                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, nf, Math.Max(dist - nf, 0)) * f1_clearance;
                             eps = ScoutBase.Core.Propagation.EpsilonFromHeights(h, nf, ep.Path[i] + f1c, radius);
                         }
                         if (eps > eps_min)
