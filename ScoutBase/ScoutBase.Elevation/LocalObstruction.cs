@@ -110,7 +110,7 @@ namespace ScoutBase.Elevation
             {
                 Height = new double[360];
                 for (int i = 0; i < 360; i++)
-                    Distance[i] = 0;
+                    Height[i] = 0;
             }
         }
 
