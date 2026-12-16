@@ -249,6 +249,9 @@ namespace AirScout.CAT
                 case OMNIRIGSTATUS.ST_NOTCONFIGURED: return RIGSTATUS.NORIG;
                 case OMNIRIGSTATUS.ST_DISABLED: return RIGSTATUS.NORIG;
                 case OMNIRIGSTATUS.ST_NOTRESPONDING: return RIGSTATUS.OFFLINE;
+                case OMNIRIGSTATUS.ST_ONLINE: break;
+                // unknown status value --> do not report the rig as online
+                default: return RIGSTATUS.OFFLINE;
             }
 
             // rig is online
