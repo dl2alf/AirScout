@@ -2170,8 +2170,8 @@ namespace AirScout
             Say("Starting background threads...");
             if ((bw_AirportMapper != null) && !bw_AirportMapper.IsBusy)
                 bw_AirportMapper.RunWorkerAsync();
-            if ((bw_JSONWriter != null) && !bw_JSONWriter.IsBusy)
-                bw_JSONWriter.RunWorkerAsync();
+            // planes.json is computed at request time by the webserver from the live cache
+            // do not start the file writer anymore
             if ((bw_NewsFeed != null) && !bw_NewsFeed.IsBusy)
                 bw_NewsFeed.RunWorkerAsync();
             if ((bw_AircraftDatabaseMaintainer != null) && (!bw_AircraftDatabaseMaintainer.IsBusy))
