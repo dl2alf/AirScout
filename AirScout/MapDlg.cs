@@ -8348,8 +8348,6 @@ namespace AirScout
                                             bw_Track.ReportProgress(2, ROTSTATUS.ERROR);
                                             bw_Track.ReportProgress(1, TRACKSTATUS.ERROR);
                                         }
-                                        if (ex.Message.StartsWith("[Serial]:"))
-                                            serialerr++;
                                     }
 
                                 }
