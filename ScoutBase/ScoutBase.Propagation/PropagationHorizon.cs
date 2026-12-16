@@ -78,7 +78,7 @@ namespace ScoutBase.Propagation
             Valid = true;
             if (LocalObstruction == null)
                 return;
-            for (int i = 0; i > 360; i++)
+            for (int i = 0; i < 360; i++)
             {
                 if ((Horizon[i] != null) && (Horizon[i].Epsmin < LocalObstruction.GetObstruction(h, i)))
                     LocalObstructed = true;
@@ -93,7 +93,7 @@ namespace ScoutBase.Propagation
                 return;
             if (LocalObstruction == null)
                 return;
-            for (int i = 0; i > 360; i++)
+            for (int i = 0; i < 360; i++)
             {
                 if ((Horizon[i] != null) && (Horizon[i].Epsmin < LocalObstruction.GetObstruction(h, i)))
                     LocalObstructed = true;
@@ -130,7 +130,7 @@ namespace ScoutBase.Propagation
                 return;
             if (LocalObstruction == null)
                 return;
-            for (int i = 0; i > 360; i++)
+            for (int i = 0; i < 360; i++)
             {
                 if ((Horizon[i] != null) && (Horizon[i].Epsmin < LocalObstruction.GetObstruction(h, i)))
                     LocalObstructed = true;

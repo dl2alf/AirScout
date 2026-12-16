@@ -913,6 +913,16 @@ namespace ScoutBase.Propagation
             // copy over the horizon and status
             hd.Horizon = hor;
             hd.Valid = valid;
+            // check the final horizon against local obstruction, if any
+            // (the designator was built from the still empty horizon array)
+            if (localobstruction != null)
+            {
+                for (int i = 0; i < 360; i++)
+                {
+                    if ((hor[i] != null) && (hor[i].Epsmin < localobstruction.GetObstruction(h, i)))
+                        hd.LocalObstructed = true;
+                }
+            }
             // store in database if valid
             if ((hd != null) && hd.Valid && savetodatabase)
                 this.PropagationHorizonInsertOrUpdateIfNewer(hd, model);
