@@ -4960,6 +4960,27 @@ namespace AirScout
             return m;
         }
 
+        private bool IsPlaneCandidate(PlaneInfo plane)
+        {
+            // common candidate filter for map, watchlist and alarm
+            // altitude floor: the higher of both minimum altitude settings
+            double minalt = Math.Max(Properties.Settings.Default.Planes_MinAlt, Properties.Settings.Default.Planes_Filter_Min_Alt);
+            if (plane.Alt_m < minalt)
+                return false;
+            if (plane.Category < Properties.Settings.Default.Planes_Filter_Min_Category)
+                return false;
+            // per-band angle ceilings [deg], 0 or not finite = disabled
+            BandSetting bandsetting = Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band];
+            double maxsquint = bandsetting.MaxSquint;
+            if ((maxsquint > 0) && (maxsquint < double.MaxValue) && !double.IsInfinity(maxsquint) && (plane.Squint / Math.PI * 180.0 > maxsquint))
+                return false;
+            double maxelevation = bandsetting.MaxElevation;
+            if ((maxelevation > 0) && (maxelevation < double.MaxValue) && !double.IsInfinity(maxelevation) &&
+                ((plane.Eps1 / Math.PI * 180.0 > maxelevation) || (plane.Eps2 / Math.PI * 180.0 > maxelevation)))
+                return false;
+            return true;
+        }
+
         private void DrawPlanes()
         {
             bool alarm = false;
@@ -4980,7 +5001,8 @@ namespace AirScout
                 try
                 {
                     // show planes if it meets filter criteria
-                    if ((plane.Alt_m >= Properties.Settings.Default.Planes_MinAlt) && (plane.Category >= Properties.Settings.Default.Planes_Filter_Min_Category))
+                    // use the common candidate filter (same as watchlist)
+                    if (IsPlaneCandidate(plane))
                     {
                         // check selected state
                         isselected = SelectedPlanes.IndexOf(plane.Hex) >= 0;
@@ -5154,7 +5176,8 @@ namespace AirScout
                 foreach (PlaneInfo plane in nearestplanes)
                 {
                     // maintain highest potential
-                    if ((plane.Alt_m >= Properties.Settings.Default.Planes_Filter_Min_Alt) && (plane.Category >= Properties.Settings.Default.Planes_Filter_Min_Category) && (plane.Potential > highestpotential))
+                    // use the common candidate filter (same as map and alarm)
+                    if (IsPlaneCandidate(plane) && (plane.Potential > highestpotential))
                         highestpotential = plane.Potential;
                     // add or update plane in active planes list
                     PlaneInfo activeplane;
