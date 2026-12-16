@@ -434,8 +434,12 @@ namespace LibADSB
                     // check if entry is complete
                     if ((!String.IsNullOrEmpty(info.Value.ICAO24)) &&
                         (!String.IsNullOrEmpty(info.Value.Call)) &&
-                        (info.Value.Lat != double.NaN) &&
-                        (info.Value.Lon != double.NaN) &&
+                        // finite coordinates within the geographic domain
+                        // (comparing with double.NaN by inequality is always true)
+                        !double.IsNaN(info.Value.Lat) && !double.IsInfinity(info.Value.Lat) &&
+                        (info.Value.Lat >= -90) && (info.Value.Lat <= 90) &&
+                        !double.IsNaN(info.Value.Lon) && !double.IsInfinity(info.Value.Lon) &&
+                        (info.Value.Lon >= -180) && (info.Value.Lon <= 180) &&
                         // barometric or direct geometric height
                         ((info.Value.BaroAlt != int.MinValue) || (info.Value.GeoAlt != int.MinValue)) &&
                         (info.Value.Speed != int.MinValue) &&
