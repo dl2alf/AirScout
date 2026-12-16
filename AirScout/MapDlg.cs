@@ -8089,28 +8089,58 @@ namespace AirScout
             return true;
         }
 
+        private void Track_File_WriteAtomic(string filename, params string[] lines)
+        {
+            // writes the lines to a unique temporary file in the same directory and replaces the target file with it
+            // so that a reader (e.g. WSJT-X) never sees a half-written file
+            string tmpname = filename + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (StreamWriter sw = new StreamWriter(tmpname))
+                {
+                    foreach (string line in lines)
+                        sw.WriteLine(line);
+                    sw.Flush();
+                    ((FileStream)sw.BaseStream).Flush(true);
+                }
+                if (File.Exists(filename))
+                    File.Replace(tmpname, filename, null);
+                else
+                    File.Move(tmpname, filename);
+            }
+            finally
+            {
+                // remove the temporary file on failure
+                try
+                {
+                    if (File.Exists(tmpname))
+                        File.Delete(tmpname);
+                }
+                catch
+                {
+                    // do nothing
+                }
+            }
+        }
+
         private void Track_File_Native(double az, double el)
         {
             // writes a file with Az/El values in a file (native)
             // Syntax: <Az value>,<El value> 
-            using (StreamWriter sw = new StreamWriter(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat"))
-            {
-                sw.WriteLine(az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture));
-            }
+            Track_File_WriteAtomic(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat",
+                az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture));
         }
 
         private void Track_File_WSJT(double az, double el)
         {
             // writes a file with Az/El values in a file (WSJT)
             // the info is filled in the "Source" line (originally intended to follow a radio source
-            using (StreamWriter sw = new StreamWriter(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat"))
-            {
-                string utc = DateTime.UtcNow.ToString("HH:mm:ss");
-                sw.WriteLine(utc + ",0,0,Moon");
-                sw.WriteLine(utc + ",0,0,Sun");
-                sw.WriteLine(utc + "," + az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture) + ",Source");
-                sw.WriteLine("0,  0, 0,  0, 0,Doppler, R");
-            }
+            string utc = DateTime.UtcNow.ToString("HH:mm:ss");
+            Track_File_WriteAtomic(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat",
+                utc + ",0,0,Moon",
+                utc + ",0,0,Sun",
+                utc + "," + az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture) + ",Source",
+                "0,  0, 0,  0, 0,Doppler, R");
         }
 
         private void bw_Track_DoWork(object sender, DoWorkEventArgs e)
