@@ -8269,26 +8269,36 @@ namespace AirScout
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_DDE_HRD(ddeclient, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        ddeerr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_UDP_WinTest)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_UDP_WinTest(udpclient, udpip, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        udperr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_UDP_AirScout)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_UDP_AirScout(udpclient, udpip, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        udperr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_Serial_GS232_AZ)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_SER__GS_232A_AZ(serialport, trackvalues.MyAzimuth);
+                                        // successful step --> only subsequent errors switch off
+                                        serialerr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_Serial_GS232_AZEL)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_SER__GS_232A_AZEL(serialport, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        serialerr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_File_Native)
                                     {
