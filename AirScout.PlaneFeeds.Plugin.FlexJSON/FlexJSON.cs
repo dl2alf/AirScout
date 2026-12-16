@@ -1297,6 +1297,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         private void AddElement(string key, dynamic el)
         {
+            // ignore null entries
+            if (el == null)
+                return;
             string typename = el.GetType().Name;
             if (typename.ToLower().Contains("dictionary"))
             {
@@ -1383,8 +1386,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 foreach (dynamic e in el.Element.Values)
                 {
                     // classify numeric cells (decimal) as in arrays
-                    string typename = e.GetType().Name;
-                    if (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal"))
+                    // a null cell stays missing (empty) at its column index
+                    string typename = (e == null) ? "null" : e.GetType().Name;
+                    if ((e != null) && (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal")))
                     {
                         info[count] = e.ToString();
                     }
@@ -1401,8 +1405,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 int count = 1;
                 foreach (dynamic e in el.Element)
                 {
-                    string typename = e.GetType().Name;
-                    if (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal"))
+                    // a null cell stays missing (empty) at its column index
+                    string typename = (e == null) ? "null" : e.GetType().Name;
+                    if ((e != null) && (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal")))
                     {
                         info[count] = e.ToString();
                     }
@@ -1419,8 +1424,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 int count = 1;
                 foreach (dynamic e in el.Element)
                 {
-                    string typename = e.GetType().Name;
-                    if (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal"))
+                    // a null cell stays missing (empty) at its column index
+                    string typename = (e == null) ? "null" : e.GetType().Name;
+                    if ((e != null) && (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal")))
                     {
                         info[count] = e.ToString();
                     }
