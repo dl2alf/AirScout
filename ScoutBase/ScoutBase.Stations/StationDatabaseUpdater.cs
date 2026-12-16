@@ -47,6 +47,9 @@ namespace ScoutBase.Stations
         string Password = "";
         StationDatabaseUpdaterStartOptions StartOptions;
 
+        // decoded size budget per locations or QRV archive member before JSON parsing
+        const long MAX_MEMBER_BYTES = 256L * 1024 * 1024;
+
         // Temp directory to save downloaded files
         string TmpDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Application.CompanyName, Application.ProductName, "Tmp", "StationData").TrimEnd(Path.DirectorySeparatorChar);
 
@@ -66,6 +69,29 @@ namespace ScoutBase.Stations
             return status;
         }
 
+        private string ReadBoundedMember(string filename)
+        {
+            // check the decoded member size before reading it into memory
+            FileInfo info = new FileInfo(filename);
+            if (info.Length > MAX_MEMBER_BYTES)
+                throw new InvalidDataException("Decoded archive member exceeds the size limit: " + Path.GetFileName(filename));
+            char[] buffer = new char[81920];
+            StringBuilder sb = new StringBuilder();
+            long read = 0;
+            using (StreamReader sr = new StreamReader(filename))
+            {
+                int n;
+                while ((n = sr.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    read += n;
+                    if (read > MAX_MEMBER_BYTES)
+                        throw new InvalidDataException("Decoded archive member exceeds the size limit: " + Path.GetFileName(filename));
+                    sb.Append(buffer, 0, n);
+                }
+            }
+            return sb.ToString();
+        }
+
         private bool ReadLocationsFromURL(string url, string zipfilename, string filename)
         {
             try
@@ -78,9 +104,7 @@ namespace ScoutBase.Stations
                 }
                 else if (((status & DOWNLOADFILESTATUS.NEWER) > 0) || ((status & DOWNLOADFILESTATUS.NOTNEWER) > 0))
                 {
-                    string json = "";
-                    using (StreamReader sr = new StreamReader(filename))
-                        json = sr.ReadToEnd();
+                    string json = ReadBoundedMember(filename);
                     List<LocationDesignator> tmp = StationData.Database.LocationFromJSON(json);
                     List<LocationDesignator> lds = new List<LocationDesignator>();
                     int rate_limit_cnt = 0;
@@ -133,9 +157,7 @@ namespace ScoutBase.Stations
                 }
                 else if (((status & DOWNLOADFILESTATUS.NEWER) > 0) || ((status & DOWNLOADFILESTATUS.NOTNEWER) > 0))
                 {
-                    string json = "";
-                    using (StreamReader sr = new StreamReader(filename))
-                        json = sr.ReadToEnd();
+                    string json = ReadBoundedMember(filename);
                     List<QRVDesignator> tmp = StationData.Database.QRVFromJSON(json);
                     List<QRVDesignator> qrvs = new List<QRVDesignator>();
                     int rate_limit_cnt = 0;
