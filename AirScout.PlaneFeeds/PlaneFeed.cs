@@ -333,7 +333,7 @@ namespace AirScout.PlaneFeeds
                                             }
                                             // try to recover type info from database if check fails or unknown
                                             if (!PlaneInfoChecker.Check_Manufacturer(plane.Manufacturer) || !PlaneInfoChecker.Check_Model(plane.Model) ||
-                                                (plane.Manufacturer == "[unkonwn]") || (plane.Model == "[unknown]"))
+                                                (plane.Manufacturer == "[unknown]") || (plane.Model == "[unknown]"))
                                             {
                                                 AircraftTypeDesignator td = AircraftData.Database.AircraftTypeFindByICAO(plane.Type);
                                                 if (td != null)
