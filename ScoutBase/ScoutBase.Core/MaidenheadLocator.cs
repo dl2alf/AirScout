@@ -116,14 +116,21 @@ namespace ScoutBase.Core
                 return false;
             for (int i = 0; i < maidenheadLocator.Length; i++)
             {
-                if ((i % 4) <= 1)
+                if (i < 2)
+                {
+                    // field letters: A..R only
+                    if ((maidenheadLocator[i] < 'A') || (maidenheadLocator[i] > 'R'))
+                        return false;
+                }
+                else if ((i % 4) <= 1)
                 {
                     if ((maidenheadLocator[i] < 'A') || (maidenheadLocator[i] > 'X'))
                         return false;
                 }
                 else
                 {
-                    if (!char.IsDigit(maidenheadLocator[i]))
+                    // ASCII digits only (char.IsDigit accepts any Unicode decimal digit)
+                    if ((maidenheadLocator[i] < '0') || (maidenheadLocator[i] > '9'))
                         return false;
                 }
             }
