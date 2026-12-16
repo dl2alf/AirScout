@@ -5138,12 +5138,14 @@ namespace AirScout
             // Log.WriteMessage("Getting plane positions from database: " + allplanes.Count().ToString() + " plane(s), " + st.ElapsedMilliseconds.ToString() + " ms.");
             // clear active planes
             ActivePlanes.Clear();
+            // nearest plane is selected globally over all paths
+            // a later path without a qualifying plane must not remove an earlier winner
+            NearestPlane = null;
 
             foreach (PropagationPathDesignator ppath in PropagationPaths)
             {
                 st.Reset();
                 st.Start();
-                NearestPlane = null;
                 double highestpotential = 0;
                 // get nearest planes per path
                 // use the same analysis time as for the plane positions (replay time in HISTORY mode)
@@ -5196,6 +5198,9 @@ namespace AirScout
                         {
                             // use nearer plane if same potential
                             if (plane.IntQRB < NearestPlane.IntQRB)
+                                NearestPlane = plane;
+                            // break ties by aircraft identity to be independent of path order
+                            else if ((plane.IntQRB == NearestPlane.IntQRB) && (String.CompareOrdinal(plane.Hex, NearestPlane.Hex) < 0))
                                 NearestPlane = plane;
                         }
                     }
