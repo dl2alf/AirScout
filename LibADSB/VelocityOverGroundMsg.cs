@@ -54,7 +54,8 @@ namespace LibADSB
         {
             get
             {
-    		    return (int)((direction_west ? east_west_velocity : -east_west_velocity) + 0.5);
+                // apply the sign directly to the decoded integer magnitude (no rounding bias)
+    		    return direction_west ? east_west_velocity : -east_west_velocity;
             }
         }
 
@@ -74,7 +75,8 @@ namespace LibADSB
         {
             get
             {
-    		    return (int)((direction_south ? north_south_velocity : -north_south_velocity) + 0.5);
+                // apply the sign directly to the decoded integer magnitude (no rounding bias)
+    		    return direction_south ? north_south_velocity : -north_south_velocity;
             }
         }
 
