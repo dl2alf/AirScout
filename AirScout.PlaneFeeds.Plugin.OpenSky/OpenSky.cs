@@ -176,8 +176,7 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 }
 
                 // correct URL with V1.4.2.1 automatically
-                this.URL = this.URL.Replace("https://opensky-network.org/api/", "https://api.opensky-network.org/api/");
-                this.Save(true);
+                // (superseded: the V1.4.7.0 correction below restores the host this rewrite replaced)
 
                 // NASTY!!! correct URL with V1.4.4.0 automatically
                 // detect with searching for new parameter in XML
@@ -191,7 +190,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 }
 
                 // correct URL with V1.4.7.0 automatically
-                this.URL = this.URL.Replace("https://api.opensky-network.org/api/", "https://opensky-network.org/api/");
+                // replace only the legacy authority at the start of the URL, keep all other bytes
+                this.URL = CanonicalizeURL(this.URL);
                 this.Save(true);
             }
             catch (Exception ex)
@@ -200,6 +200,20 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             }
 
 
+        }
+
+        /// <summary>
+        /// Replaces the legacy authority https://api.opensky-network.org (default port, /api/ path prefix)
+        /// at the start of the URL with https://opensky-network.org.
+        /// Path, query, fragment and template tokens are preserved byte by byte.
+        /// The same text anywhere else in the URL is left untouched.
+        /// </summary>
+        public static string CanonicalizeURL(string url)
+        {
+            const string legacyauthority = "https://api.opensky-network.org";
+            if (!String.IsNullOrEmpty(url) && url.StartsWith(legacyauthority + "/api/", StringComparison.OrdinalIgnoreCase))
+                return "https://opensky-network.org" + url.Substring(legacyauthority.Length);
+            return url;
         }
 
         /// <summary>
@@ -213,6 +227,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             // be careful because Linux file system is case sensitive
             if (String.IsNullOrEmpty(filename))
                 filename = new Uri(Assembly.GetExecutingAssembly().GetName().CodeBase.Replace(".dll", ".cfg").Replace(".DLL", ".CFG")).LocalPath;
+            // store the canonical endpoint, also for values edited in the settings dialog
+            this.URL = CanonicalizeURL(this.URL);
             XmlAttributeOverrides overrides = new XmlAttributeOverrides();
             if (saveall)
             {
