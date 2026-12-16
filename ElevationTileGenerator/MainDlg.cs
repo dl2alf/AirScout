@@ -249,7 +249,7 @@ namespace ElevationTileGenerator
                                 {
                                     for (int l = 0; l < tile.Rows; l++)
                                     {
-                                        br.BaseStream.Position = ((rows - 2 - j * tile.Rows - l) * cols + i * tile.Columns + k) * 2;
+                                        br.BaseStream.Position = ((rows - 1 - j * tile.Rows - l) * cols + i * tile.Columns + k) * 2;
                                         br.Read(a16, 0, 2);
                                         Array.Reverse(a16);
                                         short e = BitConverter.ToInt16(a16, 0);
