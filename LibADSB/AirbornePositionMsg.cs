@@ -43,7 +43,8 @@ namespace LibADSB
 					if (Qbit)
 					{ // altitude reported in 25ft increments
 						N = (altitude_encoded & 0xF) | ((altitude_encoded & 0xFE0) >> 1);
-						return (int)((25 * N - 1000) + 0.5);
+						// exact integer value (rounding of negative values toward zero is avoided)
+						return 25 * N - 1000;
 					}
 					else
 					{ // altitude is above 50175ft, so we use 100ft increments
@@ -257,6 +258,9 @@ namespace LibADSB
 
 		    altitude_encoded = (short) (((msg[1]<<4)|((msg[2]>>4)&0xF))&0xFFF);
 		    altitude_available = altitude_encoded != 0;
+		    // Gillham coded altitude (Q bit not set): only legal 100ft Gray patterns of C1 C2 C4 are valid
+		    if (altitude_available && ((altitude_encoded & 0x10) == 0) && !IsLegalGillham100(altitude_encoded))
+			    altitude_available = false;
 
 		    time_flag = ((msg[2]>>3)&0x1) == 1;
 		    cpr_format = ((msg[2]>>2)&0x1) == 1;
@@ -434,6 +438,20 @@ namespace LibADSB
 		    Rlon = mod(Rlon + 180.0, 360.0) - 180.0;
 
 		    return new double[] {Rlat,Rlon}; 
+	    }
+
+	    /**
+	     * Checks the 100ft part (C1 C2 C4) of a Gillham coded altitude
+	     * Only the Gray codes of 1..5 (100ft steps) are legal, C1 = C2 = C4 = 0 and the codes 5 and 6 are illegal
+	     * (see FlightAware dump1090 mode_ac.c, ModeAToModeC)
+	     */
+	    private static bool IsLegalGillham100(int encoded)
+	    {
+		    int C1 = (0x800 & encoded) >> 11;
+		    int C2 = (0x200 & encoded) >> 9;
+		    int C4 = (0x080 & encoded) >> 7;
+		    int bin = grayToBin(C1 << 2 | C2 << 1 | C4, 3);
+		    return (bin == 1) || (bin == 2) || (bin == 3) || (bin == 4) || (bin == 7);
 	    }
 
 	    /**
