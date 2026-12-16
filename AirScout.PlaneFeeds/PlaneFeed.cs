@@ -377,7 +377,11 @@ namespace AirScout.PlaneFeeds
                                                 dist = LatLon.Distance(estplane.Lat, estplane.Lon, plane.Lat, plane.Lon);
 
                                                 // Check track
-                                                if (Math.Abs(((track <= 180) ? track : 360 - track) - ((plane.Track <= 180) ? plane.Track : 360 - plane.Track)) > 45)
+                                                // use the shortest angular separation modulo 360°, skip it for a zero-displacement update (no defined bearing)
+                                                double trackdiff = Math.Abs(track - plane.Track) % 360;
+                                                if (trackdiff > 180)
+                                                    trackdiff = 360 - trackdiff;
+                                                if (((lastplane.Lat != plane.Lat) || (lastplane.Lon != plane.Lon)) && (trackdiff > 45))
                                                 {
 
                                                     plane.Track = track;
