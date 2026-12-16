@@ -551,6 +551,11 @@ namespace AirScout
             settings.FloatFormatHandling = FloatFormatHandling.String;
             settings.Formatting = Newtonsoft.Json.Formatting.Indented;
             json = JsonConvert.SerializeObject(Properties.Settings.Default, settings);
+            // do not serve credentials of the KST websocket URL to the local network:
+            // remove userinfo, fragment and the whole query (a credential in the URL path still reaches the local network)
+            string kstwebsocket = Properties.Settings.Default.KST_Websocket;
+            if (!String.IsNullOrEmpty(kstwebsocket))
+                json = json.Replace("\"KST_Websocket\": " + JsonConvert.ToString(kstwebsocket), "\"KST_Websocket\": " + JsonConvert.ToString(ScrubPublicUrl(kstwebsocket, false)));
             return json;
         }
         private string DeliverBands(string paramstr)
