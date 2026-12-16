@@ -545,14 +545,38 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBSupport
                 }
             }
 
+            int candidates = 0;
+            int rejected = 0;
+            bool envelopevalid = false;
             Console.WriteLine("[" + this.GetType().Name + "]: Analyzing data");
             try
             {
                 // deserialize JSON
-                AircraftList = JsonConvert.DeserializeObject<ADSBSupportServer.Interface.WebSite.AircraftListJson>(json);
+                // validate the envelope first, then decode each aircraft record individually
+                // so that one malformed record does not hide the rest of the aircraft
+                Newtonsoft.Json.Linq.JObject root = Newtonsoft.Json.Linq.JObject.Parse(json);
+                Newtonsoft.Json.Linq.JArray acitems = root["planes"] as Newtonsoft.Json.Linq.JArray;
+                if (acitems == null)
+                    throw new FormatException("Invalid response: no aircraft list.");
+                root["planes"] = new Newtonsoft.Json.Linq.JArray();
+                AircraftList = root.ToObject<ADSBSupportServer.Interface.WebSite.AircraftListJson>();
+                candidates = acitems.Count;
+                List<ADSBSupportServer.Interface.WebSite.AircraftJson> aclist = new List<ADSBSupportServer.Interface.WebSite.AircraftJson>();
+                foreach (Newtonsoft.Json.Linq.JToken item in acitems)
+                {
+                    try
+                    {
+                        aclist.Add(item.ToObject<ADSBSupportServer.Interface.WebSite.AircraftJson>());
+                    }
+                    catch (Exception)
+                    {
+                        rejected++;
+                    }
+                }
+                envelopevalid = true;
 
                 // get planes
-                foreach (ADSBSupportServer.Interface.WebSite.AircraftJson ac in AircraftList.Planes)
+                foreach (ADSBSupportServer.Interface.WebSite.AircraftJson ac in aclist)
                 {
                     try
                     {
@@ -619,6 +643,7 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBSupport
                     }
                     catch (Exception ex)
                     {
+                        rejected++;
                         Console.WriteLine("[" + System.Reflection.MethodBase.GetCurrentMethod().Name + "]" + ex.Message);
                     }
                 }
@@ -628,6 +653,14 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBSupport
                 // do nothing if something else goes wrong
                 Console.WriteLine("Error while reading positions: " + ex.ToString());
             }
+            // invalid syntax, truncated or unsupported envelopes are errors, not an empty sky
+            if (!envelopevalid)
+                throw new FormatException("Invalid response: malformed aircraft list.");
+            // report the number of rejected records, fail if every record was rejected
+            if (rejected > 0)
+                Console.WriteLine("[" + this.GetType().Name + "]: Rejected " + rejected + " of " + candidates + " aircraft records");
+            if ((candidates > 0) && (rejected >= candidates))
+                throw new FormatException("Invalid response: all " + candidates + " aircraft records rejected.");
             Console.WriteLine("[" + this.GetType().Name + "]: Returning " + planes.Count + " planes");
 
             return planes;
