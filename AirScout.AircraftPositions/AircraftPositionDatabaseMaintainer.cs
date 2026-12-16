@@ -103,18 +103,18 @@ namespace AirScout.AircraftPositions
                         // neeeds pragma auto_vacuum to be set to full
                         // delete an amount of entries from AircraftPositions table and let auto_vacuum do the rest
                         // keep last reported size in memory trigger deletion only if size is increasing again
-                        double size = AircraftPositionData.Database.GetDBSize();
-                        // check against last reported size
-                        if (size > DBLastSize)
+                        // evaluate the current occupied size (page count minus free pages) on every pass
+                        // instead of gating with a historical peak of the file size
+                        double size = AircraftPositionData.Database.AircraftPositionGetOccupiedSize();
+                        // keep last reported size
+                        DBLastSize = size;
+                        while (!this.CancellationPending && (size > StartOptions.Database_MaxSize))
                         {
-                            // keep last reported size
-                            DBLastSize = size;
-                            if (DBLastSize > StartOptions.Database_MaxSize)
-                            {
-                                // remove first 1000 entries from database
-                                this.ReportProgress(0, "Exceeding database size limit, removing entries...");
-                                AircraftPositionData.Database.AircraftPositionBulkDeleteFirst(1000);
-                            }
+                            // remove oldest 1000 entries from database
+                            this.ReportProgress(0, "Exceeding database size limit, removing entries...");
+                            if (AircraftPositionData.Database.AircraftPositionBulkDeleteOldest(1000) <= 0)
+                                break;
+                            size = AircraftPositionData.Database.AircraftPositionGetOccupiedSize();
                         }
                     }
                     catch (Exception ex)

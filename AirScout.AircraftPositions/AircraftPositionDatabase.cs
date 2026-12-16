@@ -135,6 +135,25 @@ namespace AirScout.AircraftPositions
             return 0;
         }
 
+        public double AircraftPositionGetOccupiedSize()
+        {
+            // returns the size of the occupied database pages in MB (page count minus free pages)
+            // in contrast to the file size this metric shrinks immediately when entries are deleted
+            try
+            {
+                object pagecount = db.ExecuteScalar("PRAGMA page_count");
+                object freelistcount = db.ExecuteScalar("PRAGMA freelist_count");
+                object pagesize = db.ExecuteScalar("PRAGMA page_size");
+                if (IsValid(pagecount) && IsValid(freelistcount) && IsValid(pagesize))
+                    return (double)(Convert.ToInt64(pagecount) - Convert.ToInt64(freelistcount)) * (double)Convert.ToInt64(pagesize) / 1024.0 / 1024.0;
+            }
+            catch (Exception ex)
+            {
+                Log.WriteMessage(ex.ToString(), LogLevel.Error);
+            }
+            return -1;
+        }
+
         public bool AircraftPositionExists(string hex, DateTime lastupdated)
         {
             AircraftPositionDesignator ap = new AircraftPositionDesignator(hex, lastupdated);
