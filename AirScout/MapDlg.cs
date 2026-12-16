@@ -7100,8 +7100,9 @@ namespace AirScout
                     {
                         byte[] data = u.Receive(ref ep);
                         wtMessage Msg = new wtMessage(data);
+                        // drop a message with a wrong checksum before any handler runs
                         // check if message is directed to server
-                        if (Msg.Dst == Properties.Settings.Default.Server_Name)
+                        if (!Msg.ChecksumError && (Msg.Dst == Properties.Settings.Default.Server_Name))
                             DispatchWinTestMsg(Msg);
                     }
                     catch (SocketException ex)
