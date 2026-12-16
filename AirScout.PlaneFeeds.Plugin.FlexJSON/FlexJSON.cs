@@ -1382,7 +1382,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 int count = 1;
                 foreach (dynamic e in el.Element.Values)
                 {
-                    if (e.GetType().IsPrimitive || (e.GetType().Name.ToLower() == "string"))
+                    // classify numeric cells (decimal) as in arrays
+                    string typename = e.GetType().Name;
+                    if (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal"))
                     {
                         info[count] = e.ToString();
                     }
