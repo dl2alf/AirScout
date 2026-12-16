@@ -417,9 +417,10 @@ namespace AirScout
                     elv.MinElv = info.MinElv;
                 }
             }
-            // set it to zero if still invalid
+            // return null if no elevation tile covers the square --> no best case shift to lat 0, lon 0, elevation 0
             if (elv.MaxElv == ElevationData.Database.ElvMissingFlag)
-                elv.MaxElv = 0;
+                return null;
+            // set it to zero if still invalid
             if (elv.MinElv == ElevationData.Database.ElvMissingFlag)
                 elv.MinElv = 0;
 
