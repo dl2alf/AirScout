@@ -700,14 +700,16 @@ namespace ScoutBase.Elevation
         private ElevationTileDesignator GetElevationTile(ELEVATIONMODEL model, double lat, double lon)
         {
             // set cache according to elevation model
+            // choose the tile from the point alone: derive the locator first
+            // a point on a shared tile edge belongs to the tile that LocFromLatLon names, independent of the previous lookup
+            string loc = MaidenheadLocator.LocFromLatLon(lat, lon, false, 3);
             // check for subsequent calls first --> return last tile cached immediately
             ElevationTileDesignator tile = GetElevationTile(model);
-            if ((tile != null) && (lat >= tile.Bounds.MinLat) && (lat <= tile.Bounds.MaxLat) && (lon >= tile.Bounds.MinLon) && (lon <= tile.Bounds.MaxLon))
+            if ((tile != null) && String.Equals(tile.TileIndex, loc, StringComparison.OrdinalIgnoreCase))
                 return tile;
             // get cache directory
             OrderedDictionary cache = GetElevationDictionary(model);
             // load new tile from cache or database
-            string loc = MaidenheadLocator.LocFromLatLon(lat, lon, false, 3);
 
             Console.WriteLine("Looking for tile " + loc);
 
@@ -757,9 +759,17 @@ namespace ScoutBase.Elevation
             if ((lon < -180) || (lon > 180))
                 throw new ArgumentException("Invalid longitude: " + lon.ToString("F8"));
             short e = ElvMissingFlag;
+            // use the western alias of 180 (the same meridian), as the locator lookup does
+            lon = LatLon.WrapLongitude(lon);
             ElevationTileDesignator tile = GetElevationTile(model, lat, lon);
             if (tile != null)
-                e = tile.GetElevation(lat, lon);
+            {
+                // the pole belongs to the top row of the last tile --> sample the centre of that row
+                if (lat == 90)
+                    e = tile.GetElevation(90.0 - tile.StepWidthLat / 2.0, lon);
+                else
+                    e = tile.GetElevation(lat, lon);
+            }
             else
                 e = TileMissingFlag;
                 if (setinvalidtozero && (e <= TileMissingFlag))
