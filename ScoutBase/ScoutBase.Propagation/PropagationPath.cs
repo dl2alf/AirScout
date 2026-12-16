@@ -185,7 +185,7 @@ namespace ScoutBase.Propagation
                 p.Lon, 
                 ScoutBase.Core.Propagation.HeightFromEpsilon(h1, dist, eps1_min, Radius), 
                 ScoutBase.Core.Propagation.HeightFromEpsilon(h2, Distance - dist, Eps2_Min, Radius), 
-                ScoutBase.Core.Propagation.F1Radius(QRG, Distance, Distance - dist));
+                ScoutBase.Core.Propagation.F1Radius(QRG, dist, Distance - dist));
         }
 
 
