@@ -138,8 +138,17 @@ namespace ScoutBase.Elevation
         /// <returns>The local obstruction, double.MinValue if no obstruction found.</returns>
         public double GetObstruction(double myheight, double bearing)
         {
+            // each sector i is centred on bearing i, i.e. covers [i - 0.5, i + 0.5)
+            // normalize bearing to [0, 360) and round to the nearest sector, wrapping 360 to 0
+            double b = bearing % 360;
+            if (b < 0)
+                b += 360;
+            int i = (int)Math.Round(b, MidpointRounding.AwayFromZero) % 360;
+            // a sector without a distance has no obstruction
+            if (GetDistance(i) <= 0)
+                return double.MinValue;
             // assume that local really means local and simply calculate epsilon using trigonometric functions
-            double eps = Math.Atan((GetHeight((int)bearing) - myheight) / GetDistance((int)bearing));
+            double eps = Math.Atan((GetHeight(i) - myheight) / GetDistance(i));
             return eps;
         }
 
