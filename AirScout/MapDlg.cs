@@ -5137,7 +5137,8 @@ namespace AirScout
                 NearestPlane = null;
                 double highestpotential = 0;
                 // get nearest planes per path
-                List<PlaneInfo> nearestplanes = AircraftData.Database.GetNearestPlanes(DateTime.UtcNow, ppath, allplanes, Properties.Settings.Default.Planes_Filter_Max_Circumcircle, Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance, Properties.Settings.Default.Planes_MaxAlt, Properties.Settings.Default.Planes_MaxDelta);
+                // use the same analysis time as for the plane positions (replay time in HISTORY mode)
+                List<PlaneInfo> nearestplanes = AircraftData.Database.GetNearestPlanes(CurrentTime, ppath, allplanes, Properties.Settings.Default.Planes_Filter_Max_Circumcircle, Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance, Properties.Settings.Default.Planes_MaxAlt, Properties.Settings.Default.Planes_MaxDelta);
 
                 foreach (PlaneInfo plane in nearestplanes)
                 {
