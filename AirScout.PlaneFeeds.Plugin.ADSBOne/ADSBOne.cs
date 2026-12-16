@@ -576,6 +576,10 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBOne
                         // get position timestamp
                         if (ac.SeenPosition != null)
                         {
+                            // position age must be a finite, nonnegative elapsed time
+                            double age = (double)ac.SeenPosition;
+                            if (double.IsNaN(age) || double.IsInfinity(age) || (age < 0))
+                                continue;
                             plane.Time = filetime.AddSeconds(-(double)ac.SeenPosition);
                         }
                         else

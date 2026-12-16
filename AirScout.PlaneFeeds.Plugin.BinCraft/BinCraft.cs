@@ -561,7 +561,11 @@ namespace AirScout.PlaneFeeds.Plugin.BinCraft
                         plane.Ground = (bool)ac["ground"];
 
                         // get position timestamp
-                        plane.Time = filetime.AddSeconds(-(double)ac["seen_pos"]);
+                        // position age must be a finite, nonnegative elapsed time
+                        double age = (double)ac["seen_pos"];
+                        if (double.IsNaN(age) || double.IsInfinity(age) || (age < 0))
+                            continue;
+                        plane.Time = filetime.AddSeconds(-age);
 
                         // add plane to list
                         planes.Add(plane);
