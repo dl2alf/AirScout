@@ -840,13 +840,13 @@ namespace AirScout.CAT
             if ((OMNIRIGPARAM)rig.Split == OMNIRIGPARAM.PM_SPLITOFF)
             {
                 // check if pmFreq is writeable --> set Freq
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQ))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQ))
                 {
                     rig.Freq = (int)rx;
                     return true;
                 }
                 // check if pmFreqA is writeable --> set FreqA instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQA))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQA))
                 {
                     rig.FreqA = (int)rx;
                     return true;
@@ -855,7 +855,7 @@ namespace AirScout.CAT
             else
             {
                 // check if pmFreqA is writeable --> set FreqA instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQA))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQA))
                 {
                     rig.FreqA = (int)rx;
                     return true;
@@ -911,13 +911,13 @@ namespace AirScout.CAT
             if ((OMNIRIGPARAM)rig.Split == OMNIRIGPARAM.PM_SPLITOFF)
             {
                 // check if pmFreq is writeable --> set Freq
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQ))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQ))
                 {
                     rig.Freq = (int)tx;
                     return true;
                 }
                 // check if pmFreqA is writeable --> set FreqA instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQA))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQA))
                 {
                     rig.FreqA = (int)tx;
                     return true;
@@ -926,7 +926,7 @@ namespace AirScout.CAT
             else
             {
                 // check if pmFreqB is writeable --> set FreqB instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQB))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQB))
                 {
                     rig.FreqB = (int)tx;
                     return true;
