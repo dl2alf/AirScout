@@ -138,9 +138,11 @@ namespace AirScout
             bw_History.ReportProgress(0, "Pre-selecting nearest positions...");
             LatLon.GPoint midpoint = PPath.GetMidPoint();
             double maxdist = PPath.Distance / 2;
+            // include one TTL before From (pre-roll for the first evaluation step)
+            DateTime preselectfrom = From.AddMinutes(-Properties.Settings.Default.Planes_Position_TTL);
             foreach (PlaneInfo info in AllPositions)
             {
-                if ((info.Time >= From) && (info.Time <= To) && (LatLon.Distance(info.Lat, info.Lon, midpoint.Lat, midpoint.Lon) <= maxdist))
+                if ((info.Time >= preselectfrom) && (info.Time <= To) && (LatLon.Distance(info.Lat, info.Lon, midpoint.Lat, midpoint.Lon) <= maxdist))
                 {
                     lock (NearestPositions)
                     {
@@ -156,36 +158,29 @@ namespace AirScout
             // return if no positions left over
             if (NearestPositions.Count == 0)
                 return;
-            int startindex = 0;
-            // set timeline to first reported position
-            time = NearestPositions[0].Time;
+            // evaluate at From and then every step through To (inclusive)
+            // the plane position cache is kept over all steps, its window advances with the time
+            PlaneInfoCache ac = new PlaneInfoCache();
+            // index of the next report not consumed so far, kept independently of the window contents
+            int nextindex = 0;
+            // pre-roll: reports older than one TTL before From cannot be eligible at the first step
+            DateTime preroll = From.AddMinutes(-Properties.Settings.Default.Planes_Position_TTL);
+            while ((nextindex < NearestPositions.Count) && (NearestPositions[nextindex].Time < preroll))
+                nextindex++;
+            time = From;
             while ((!bw_History.CancellationPending) && (time <= To))
             {
                 if (Crossings.Count % 1000 == 0)
                     bw_History.ReportProgress(0, "Calculating at " + time.ToString("yyyy-MM-dd HH:mm:ss") + ", " + Crossings.Count.ToString() + " crossings so far.");
-                // calculate from timestamp
-                DateTime from = time.AddMinutes(-Properties.Settings.Default.Planes_Position_TTL);
-                // fill plane position cache
-                PlaneInfoCache ac = new PlaneInfoCache();
-                int i = startindex;
-                startindex = -1;
-                while ((!bw_History.CancellationPending) && (i < NearestPositions.Count))
+                // consume all reports at or before the current step
+                // reports older than one TTL before the step are expired by GetAll
+                while ((!bw_History.CancellationPending) && (nextindex < NearestPositions.Count) && (NearestPositions[nextindex].Time <= time))
                 {
-                    // update ap in cache if relevant
-                    if (NearestPositions[i].Time >= from)
+                    lock (ac)
                     {
-                        // store first index as startindex for next iteration
-                        if (startindex == -1)
-                            startindex = i;
-                        lock (ac)
-                        {
-                            ac.InsertOrUpdateIfNewer(NearestPositions[i]);
-                        }
+                        ac.InsertOrUpdateIfNewer(NearestPositions[nextindex]);
                     }
-                    // stop if position is newer than current time
-                    if (NearestPositions[i].Time > time)
-                        break;
-                    i++;
+                    nextindex++;
                 }
                 List<PlaneInfo> allplanes = ac.GetAll(time, Properties.Settings.Default.Planes_Position_TTL);
                 // get nearest planes
