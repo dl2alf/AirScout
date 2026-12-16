@@ -3548,7 +3548,7 @@ namespace AirScout
                 StationData.Database.LocationInsertOrUpdateIfNewer(new LocationDesignator(call, lat, lon, source));
         }
 
-        public LocationDesignator LocationFindOrCreate(string call, string loc)
+        public LocationDesignator LocationFindOrCreate(string call, string loc, bool store = true)
         {
             // check all parameters
             if (!Callsign.Check(call))
@@ -3556,7 +3556,10 @@ namespace AirScout
             if (!MaidenheadLocator.Check(loc))
                 return null;
             // get location info
-            LocationDesignator ld = StationData.Database.LocationFindOrCreate(call, loc);
+            LocationDesignator ld = (store) ? StationData.Database.LocationFindOrCreate(call, loc) : StationData.Database.LocationFind(call, loc);
+            // read-only lookup: use the locator center if not found, but do not store it
+            if (ld == null)
+                ld = new LocationDesignator(call, loc);
             // get elevation
             ld.Elevation = GetElevation(ld.Lat, ld.Lon);
             ld.BestCaseElevation = false;
@@ -7273,7 +7276,8 @@ namespace AirScout
                 if (!MaidenheadLocator.Check(dxlocstr))
                     return;
                 // get my location info --> if loc is matching, use precise information automatically
-                LocationDesignator myloc = LocationFindOrCreate(mycallstr, mylocstr);
+                // remote request --> read-only, do not store new stations
+                LocationDesignator myloc = LocationFindOrCreate(mycallstr, mylocstr, false);
                 // get my QRV info
                 QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycallstr, mylocstr, band);
                 // set qrv defaults if zero
@@ -7284,7 +7288,8 @@ namespace AirScout
                 if (myqrv.Power == 0)
                     myqrv.Power = StationData.Database.QRVGetDefaultPower(band);
                 // get dx location info --> if loc is matching, use precise information automatically
-                LocationDesignator dxloc = LocationFindOrCreate(dxcallstr, dxlocstr);
+                // remote request --> read-only, do not store new stations
+                LocationDesignator dxloc = LocationFindOrCreate(dxcallstr, dxlocstr, false);
                 // get dx QRV info
                 QRVDesignator dxqrv = StationData.Database.QRVFindOrCreateDefault(dxcallstr, dxlocstr, band);
                 // set qrv defaults if zero

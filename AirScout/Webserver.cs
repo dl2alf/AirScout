@@ -883,8 +883,9 @@ namespace AirScout
             // set locator from lat/lon
             mylocstr = MaidenheadLocator.LocFromLatLon(mylat, mylon, false, 3);
 
-            // get or create LocationDesignator with elevation info
-            myloc = LocationFindOrCreate(mycallstr, mylocstr);
+            // get LocationDesignator with elevation info
+            // remote request --> read-only, use the locator center if not found but do not store new stations
+            myloc = LocationFind(mycallstr, mylocstr);
 
             // try to use database, if lat/lon not given
             if (double.IsNaN(dxlat) || double.IsNaN(dxlon))
@@ -904,8 +905,9 @@ namespace AirScout
             // set locator from lat/lon
             dxlocstr = MaidenheadLocator.LocFromLatLon(dxlat, dxlon, false, 3);
 
-            // get or create LocationDesignator with elevation info
-            dxloc = LocationFindOrCreate(dxcallstr, dxlocstr);
+            // get LocationDesignator with elevation info
+            // remote request --> read-only, use the locator center if not found but do not store new stations
+            dxloc = LocationFind(dxcallstr, dxlocstr);
 
             // get qrv info or create default
             QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycallstr, mylocstr, band);
