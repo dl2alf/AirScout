@@ -74,6 +74,8 @@ namespace ScoutBase.Propagation
         public double Radius { get; set; }
         public double F1_Clearance { get; set; }
         public double StepWidth { get; set; }
+        // the near field suppression [m] the path was calculated with, part of the key
+        public double NearField { get; set; }
 
         public double Eps1_Min { get; set; }
         public double Eps2_Min { get; set; }

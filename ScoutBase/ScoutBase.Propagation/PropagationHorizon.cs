@@ -42,6 +42,8 @@ namespace ScoutBase.Propagation
         public double QRG { get; set; }
         public double F1_Clearance { get; set; }
         public double Radius { get; set; }
+        // the near field suppression [m] the horizon was calculated with, part of the key
+        public double NearField { get; set; }
         public HorizonPoint[] Horizon {get; set;}
 
         // MEMBERS ONLY TO STORE STATUS TEMPORARLY --> NOT STORED IN DATABASE
