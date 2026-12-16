@@ -110,6 +110,21 @@ namespace ScoutBase.Core
             return (Math.Atan2(y, x) / Math.PI * 180 + 360) % 360;
         }
 
+        /// <summary>
+        /// Wraps a longitude that lies within one turn of the valid range into [-180, 180).
+        /// Values already in range are returned unchanged.
+        /// </summary>
+        /// <param name="lon">The longitude [deg].</param>
+        /// <returns>The longitude in [-180, 180) [deg].</returns>
+        public static double WrapLongitude(double lon)
+        {
+            if (lon >= 180)
+                return lon - 360;
+            if (lon < -180)
+                return lon + 360;
+            return lon;
+        }
+
         public static GPoint MidPoint(double mylat, double mylon, double lat, double lon)
         {
             // more accurate spherical midpoint
@@ -127,7 +142,7 @@ namespace ScoutBase.Core
             double R = Earth.Radius;
             double lat = Math.Asin(Math.Sin(mylat / 180 * Math.PI) * Math.Cos(distance / R) + Math.Cos(mylat / 180 * Math.PI) * Math.Sin(distance / R) * Math.Cos(bearing / 180 * Math.PI));
             double lon = mylon / 180 * Math.PI + Math.Atan2(Math.Sin(bearing / 180 * Math.PI) * Math.Sin(distance / R) * Math.Cos(mylat / 180 * Math.PI), Math.Cos(distance / R) - Math.Sin(mylat / 180 * Math.PI) * Math.Sin(lat));
-            return new GPoint(lat / Math.PI * 180, lon / Math.PI * 180);
+            return new GPoint(lat / Math.PI * 180, WrapLongitude(lon / Math.PI * 180));
         }
 
         public static GPoint IntersectionPoint(double mylat, double mylon, double mybearing, double lat, double lon, double bearing)
