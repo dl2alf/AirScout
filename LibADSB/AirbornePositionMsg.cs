@@ -35,7 +35,8 @@ namespace LibADSB
         {
             get
             {
-				if (this.FormatTypeCode < 20)
+				// barometric altitude (TC 9..18) and GNSS height (TC 20..22) use the same Q/Gillham encoding
+				if (this.FormatTypeCode <= 22)
 				{ 
 					// barometric altitude
 					bool Qbit = (altitude_encoded&0x10)!=0;

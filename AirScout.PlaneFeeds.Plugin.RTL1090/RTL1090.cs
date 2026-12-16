@@ -359,14 +359,21 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                     // use geometric altitude, if enabled and available
                     if (Settings.UseGeometricAltOnly)
                     {
-                        if (info.GeoMinusBaro != int.MinValue)
+                        // direct geometric height first, then barometric altitude plus geometric correction
+                        if (info.GeoAlt != int.MinValue)
+                            plane.Alt = info.GeoAlt;
+                        else if ((info.BaroAlt != int.MinValue) && (info.GeoMinusBaro != int.MinValue))
                             plane.Alt = info.BaroAlt + info.GeoMinusBaro;
                         else
                             plane.Alt = int.MinValue;
                     }
                     else
                     {
-                        plane.Alt = info.BaroAlt; // + info.GeoMinusBaro;
+                        // barometric altitude preferred, direct geometric height when barometric altitude is absent
+                        if (info.BaroAlt != int.MinValue)
+                            plane.Alt = info.BaroAlt; // + info.GeoMinusBaro;
+                        else
+                            plane.Alt = info.GeoAlt;
                     }
                     plane.Speed = info.Speed;
                     plane.Track = info.Heading;

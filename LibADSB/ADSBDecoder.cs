@@ -18,6 +18,8 @@ namespace LibADSB
         public double Lat = double.NaN;
         public double Lon = double.NaN;
         public int BaroAlt = int.MinValue;
+        // direct geometric (GNSS) height from airborne position messages TC 20..22 [ft]
+        public int GeoAlt = int.MinValue;
         public int GeoMinusBaro = int.MinValue;
         public int Heading = int.MinValue;
         public int Speed = int.MinValue;
@@ -179,7 +181,11 @@ namespace LibADSB
                     info.Lon = localpos[1];
                     if (pos.HasValidAltitude)
                     {
-                        info.BaroAlt = pos.Altitude;
+                        // store barometric and geometric height in separate slots
+                        if (pos.IsBarometricAltitude)
+                            info.BaroAlt = pos.Altitude;
+                        else
+                            info.GeoAlt = pos.Altitude;
                     }
                     info.Timestamp = timestamp;
                     info.NumPos++;
@@ -215,7 +221,13 @@ namespace LibADSB
                             info.Lat = globalpos[0];
                             info.Lon = globalpos[1];
                             if (pos.HasValidAltitude)
-                                info.BaroAlt = pos.Altitude;
+                            {
+                                // store barometric and geometric height in separate slots
+                                if (pos.IsBarometricAltitude)
+                                    info.BaroAlt = pos.Altitude;
+                                else
+                                    info.GeoAlt = pos.Altitude;
+                            }
                             info.LastPosTimestamp = timestamp;
                             info.NumPos++;
                             Log("DecodeAirbornePositionMsg", "Get global position from odd message, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
@@ -250,7 +262,13 @@ namespace LibADSB
                     info.Lat = globalpos[0];
                     info.Lon = globalpos[1];
                     if (pos.HasValidAltitude)
-                        info.BaroAlt = pos.Altitude;
+                    {
+                        // store barometric and geometric height in separate slots
+                        if (pos.IsBarometricAltitude)
+                            info.BaroAlt = pos.Altitude;
+                        else
+                            info.GeoAlt = pos.Altitude;
+                    }
                     info.LastPosTimestamp = timestamp;
                     info.NumPos++;
                     Log("DecodeAirbornePositionMsg", "Get global position from even message, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
@@ -418,7 +436,8 @@ namespace LibADSB
                         (!String.IsNullOrEmpty(info.Value.Call)) &&
                         (info.Value.Lat != double.NaN) &&
                         (info.Value.Lon != double.NaN) &&
-                        (info.Value.BaroAlt != int.MinValue) &&
+                        // barometric or direct geometric height
+                        ((info.Value.BaroAlt != int.MinValue) || (info.Value.GeoAlt != int.MinValue)) &&
                         (info.Value.Speed != int.MinValue) &&
                         (info.Value.Heading != int.MinValue)
                         )
