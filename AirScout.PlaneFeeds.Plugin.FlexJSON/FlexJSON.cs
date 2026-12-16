@@ -1428,9 +1428,16 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         private void GetColumnInfo()
         {
+            // independent extrema and mean over the finite numeric samples of each column
             double[] sum = new double[MinColumns.Length];
+            int[] samples = new int[MinColumns.Length];
             for (int i = 0; i < sum.Length; i++)
+            {
                 sum[i] = 0;
+                samples[i] = 0;
+                MinColumns[i] = double.MaxValue;
+                MaxColumns[i] = double.MinValue;
+            }
             foreach (string[] info in PlaneList)
             {
                 if (info == null)
@@ -1441,14 +1448,15 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                     {
                         IsDoubleColumns[i]++;
                         double d = To_Double(info[i]);
-                        if (d != double.MinValue)
+                        if ((d != double.MinValue) && !double.IsNaN(d) && !double.IsInfinity(d))
                         {
                             if (d < MinColumns[i])
                                 MinColumns[i] = d;
-                            else if (d > MaxColumns[i])
+                            if (d > MaxColumns[i])
                                 MaxColumns[i] = d;
+                            sum[i] = sum[i] + d;
+                            samples[i]++;
                         }
-                        sum[i] = sum[i] + d;
                     }
                     if (IsInt(info[i]))
                     {
@@ -1458,10 +1466,11 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                         {
                             if (l < MinColumns[i])
                                 MinColumns[i] = l;
-                            else if (l > MaxColumns[i])
+                            if (l > MaxColumns[i])
                                 MaxColumns[i] = l;
+                            sum[i] = sum[i] + l;
+                            samples[i]++;
                         }
-                        sum[i] = sum[i] + l;
                     }
                     if (IsHex(info[i]))
                         IsHexColumns[i]++;
@@ -1484,7 +1493,19 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 }
             }
             for (int i = 0; i < sum.Length; i++)
-                MeanColumns[i] = sum[i] / PlaneList.Count();
+            {
+                if (samples[i] > 0)
+                {
+                    MeanColumns[i] = sum[i] / samples[i];
+                }
+                else
+                {
+                    // no numeric samples: keep the former neutral values
+                    MinColumns[i] = 0;
+                    MaxColumns[i] = 0;
+                    MeanColumns[i] = 0;
+                }
+            }
         }
 
         private void GetAllPlaneInfos(dynamic obj)
