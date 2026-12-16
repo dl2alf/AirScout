@@ -163,7 +163,8 @@ namespace ScoutBase.Propagation
             double eps1_min = Math.Max(Eps1_Min, LocalObstruction);
             for (int i = 0; i < d.Length; i++)
             {
-                d[i] = GetInfoPoint(i);
+                // keep the number of points, but put the last point at station 2 instead of up to 1km beyond it
+                d[i] = GetInfoPoint(Math.Min(i, Distance));
             }
             return d;
         }
