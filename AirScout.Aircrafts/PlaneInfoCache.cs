@@ -55,7 +55,8 @@ namespace AirScout.Aircrafts
                 if (!this.TryGetValue(plane.Hex, out oldplane))
                 {
                     // not found --> add plane
-                    this.Add(plane.Hex, plane);
+                    // store an owned copy, later updates must not modify the caller's report
+                    this.Add(plane.Hex, new PlaneInfo(plane));
                     i = 1;
                 }
                 else
