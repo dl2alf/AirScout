@@ -1489,10 +1489,8 @@ namespace ScoutBase.Elevation
                 if (complete)
                 {
                     // check bounds --> invalidate if out of bounds
-                    if ((lat1 < MinLat) || (lat1 > MaxLat) ||
-                        (lon1 < MinLon) || (lon1 > MaxLon) ||
-                        (lat2 < MinLat) || (lat2 > MaxLat) ||
-                        (lon2 < MinLon) || (lon2 > MaxLon))
+                    // reversed longitude bounds (MinLon > MaxLon) describe an area across the antimeridian
+                    if (!BoundsContain(lat1, lon1) || !BoundsContain(lat2, lon2))
                         ep.Valid = false;
 
                 }
@@ -1501,6 +1499,30 @@ namespace ScoutBase.Elevation
             if ((ep != null) && ep.Valid && savetodatabase)
                 this.ElevationPathInsertOrUpdateIfNewer(ep, model);
             return ep;
+        }
+
+        /// <summary>
+        /// Checks if a point lies inside the elevation database bounds (closed rectangle).
+        /// Reversed longitude bounds (MinLon > MaxLon) are read as the two ranges [MinLon, 180] and [-180, MaxLon],
+        /// i.e. an area across the antimeridian. Both representations of the antimeridian (-180/+180) refer to the same edge.
+        /// </summary>
+        /// <param name="lat">The latitude.</param>
+        /// <param name="lon">The longitude.</param>
+        /// <returns>True if the point lies inside the bounds.</returns>
+        private bool BoundsContain(double lat, double lon)
+        {
+            if ((lat < MinLat) || (lat > MaxLat))
+                return false;
+            if (Math.Abs(lon) == 180)
+                return BoundsContainLon(180) || BoundsContainLon(-180);
+            return BoundsContainLon(lon);
+        }
+
+        private bool BoundsContainLon(double lon)
+        {
+            if (MinLon <= MaxLon)
+                return (lon >= MinLon) && (lon <= MaxLon);
+            return ((lon >= MinLon) && (lon <= 180)) || ((lon >= -180) && (lon <= MaxLon));
         }
 
         public ElevationPathDesignator ElevationPathFindOrCreateFromBearing(BackgroundWorker caller, double lat1, double lon1, double bearing, double distance, double stepwidth, ELEVATIONMODEL model, bool savetodatabase = true)
