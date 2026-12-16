@@ -336,6 +336,34 @@ namespace AirScout.AircraftPositions
             return i;
         }
 
+        public int AircraftPositionBulkDeleteOldest(int count)
+        {
+            // deletes the n oldest entries from data table sorted by timestamp
+            // ties of equal timestamps are broken deterministically by hex
+            int i = 0;
+            if (count <= 0)
+                return i;
+            try
+            {
+                lock (db)
+                {
+                    db.BeginTransaction();
+                    lock (db.DBCommand)
+                    {
+                        db.DBCommand.CommandText = "DELETE FROM " + AircraftPositionDesignator.TableName + " WHERE rowid IN (SELECT rowid FROM AircraftPositions ORDER BY LastUpdated ASC, Hex ASC LIMIT " + count.ToString() + ")";
+                        db.DBCommand.Parameters.Clear();
+                        i = db.ExecuteNonQuery(db.DBCommand);
+                    }
+                    db.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.WriteMessage(ex.ToString(), LogLevel.Error);
+            }
+            return i;
+        }
+
         public int AircraftPositionDeleteOlderThan(DateTime olderthan)
         {
             // deletes all entries from data table older than xxx
