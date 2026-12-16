@@ -215,8 +215,9 @@ namespace AirScout
                                             }
                                             dxqrv = StationData.Database.QRVFind(dxcall, dxloc, band);
                                             double dxheight = ((dxqrv != null) && (dxqrv.AntennaHeight != 0)) ? dxqrv.AntennaHeight : StationData.Database.QRVGetDefaultAntennaHeight(band);
-                                            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(mylat, mylon, Model);
-                                            double myobstr = (o != null) ? o.GetObstruction(myheight, LatLon.Bearing(mylat, mylon, dxlat, dxlon)) : double.MinValue;
+                                            // the local obstruction is stored at the unshifted settings position --> look it up and get its bearing there, not at a best case position
+                                            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, Model);
+                                            double myobstr = (o != null) ? o.GetObstruction(myheight, LatLon.Bearing(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, ld.Lat, ld.Lon)) : double.MinValue;
                                             pp = PropagationData.Database.PropagationPathFind(
                                                 mylat,
                                                 mylon,

@@ -3644,6 +3644,15 @@ namespace AirScout
             return ld;
         }
 
+        public LocationDesignator LocationUnshifted(LocationDesignator ld)
+        {
+            // returns the station position without a best case elevation shift (where local obstructions are stored)
+            if ((ld == null) || !ld.BestCaseElevation)
+                return ld;
+            LocationDesignator raw = StationData.Database.LocationFind(ld.Call, ld.Loc);
+            return (raw != null) ? raw : new LocationDesignator(ld.Call, ld.Loc);
+        }
+
         public short GetElevation(string loc)
         {
             return GetElevation(MaidenheadLocator.LatFromLoc(loc), MaidenheadLocator.LonFromLoc(loc));
@@ -4409,8 +4418,11 @@ namespace AirScout
                         dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
 
                     // find local obstruction, if any
-                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                    double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                    // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                    LocationDesignator myraw = LocationUnshifted(myloc);
+                    LocationDesignator dxraw = LocationUnshifted(dxloc);
+                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                    double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                     double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                     // try to find elevation path in database or create new one and store
@@ -4494,8 +4506,11 @@ namespace AirScout
                             dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
 
                         // find local obstruction, if any
-                        LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                        double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                        // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                        LocationDesignator myraw = LocationUnshifted(myloc);
+                        LocationDesignator dxraw = LocationUnshifted(dxloc);
+                        LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                        double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                         double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                         // try to find elevation path in database or create new one and store
@@ -6782,8 +6797,11 @@ namespace AirScout
                         dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
 
                     // find local obstruction, if any
-                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                    double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                    // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                    LocationDesignator myraw = LocationUnshifted(myloc);
+                    LocationDesignator dxraw = LocationUnshifted(dxloc);
+                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                    double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                     double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                     // try to find elevation path in database or create new one and store
@@ -7300,8 +7318,11 @@ namespace AirScout
                 if (dxqrv.Power == 0)
                     dxqrv.Power = StationData.Database.QRVGetDefaultPower(band);
                 // find local obstruction, if any
-                LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                LocationDesignator myraw = LocationUnshifted(myloc);
+                LocationDesignator dxraw = LocationUnshifted(dxloc);
+                LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                 double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                 // try to find propagation path in database or create new one and store

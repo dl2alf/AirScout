@@ -64,6 +64,9 @@ namespace AirScout
             // fallback only: resolve the propagation path if no snapshot of the live path is available
             bw_History.ReportProgress(0, "Calculating Path....");
             LocationDesignator mycall = StationData.Database.LocationFindOrCreate(Properties.Settings.Default.MyCall, MaidenheadLocator.LocFromLatLon(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, false, 3));
+            // keep the unshifted position (where local obstructions are stored)
+            double myrawlat = mycall.Lat;
+            double myrawlon = mycall.Lon;
             QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycall.Call, mycall.Loc, Properties.Settings.Default.Band);
             // set qrv defaults if zero
             if (myqrv.AntennaHeight == 0)
@@ -85,6 +88,9 @@ namespace AirScout
                 }
             }
             LocationDesignator dxcall = StationData.Database.LocationFindOrCreate(Properties.Settings.Default.DXCall, MaidenheadLocator.LocFromLatLon(Properties.Settings.Default.DXLat, Properties.Settings.Default.DXLon, false, 3));
+            // keep the unshifted position
+            double dxrawlat = dxcall.Lat;
+            double dxrawlon = dxcall.Lon;
             QRVDesignator dxqrv = StationData.Database.QRVFindOrCreateDefault(dxcall.Call, dxcall.Loc, Properties.Settings.Default.Band);
             // set qrv defaults if zero
             if (dxqrv.AntennaHeight == 0)
@@ -107,8 +113,9 @@ namespace AirScout
             }
 
             // find local obstruction, if any
-            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(mycall.Lat, mycall.Lon, Properties.Settings.Default.ElevationModel);
-            double mybearing = LatLon.Bearing(mycall.Lat, mycall.Lon, dxcall.Lat, dxcall.Lon);
+            // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myrawlat, myrawlon, Properties.Settings.Default.ElevationModel);
+            double mybearing = LatLon.Bearing(myrawlat, myrawlon, dxrawlat, dxrawlon);
             double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
             
             // try to find propagation path in database or create new one and store

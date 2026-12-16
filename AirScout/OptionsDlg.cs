@@ -2104,8 +2104,9 @@ namespace AirScout
                 dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
 
             // find local obstruction, if any
-            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-            double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+            // the local obstruction is stored at the unshifted settings position --> look it up and get its bearing there, not at a best case position
+            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, Properties.Settings.Default.ElevationModel);
+            double mybearing = LatLon.Bearing(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, Properties.Settings.Default.DXLat, Properties.Settings.Default.DXLon);
             double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
             // try to find elevation path in database or create new one and store
