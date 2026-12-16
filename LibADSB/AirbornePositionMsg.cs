@@ -400,6 +400,9 @@ namespace LibADSB
         {
 		    if (!horizontal_position_available)
 			    throw new MissingInformationException("No position information available!");
+		    // validate reference position
+		    if (double.IsNaN(ref_lat) || double.IsNaN(ref_lon) || (ref_lat < -90) || (ref_lat > 90) || (ref_lon < -180) || (ref_lon > 180))
+			    throw new IllegalArgumentException("Invalid reference position for local decoding.");
 		
 		    // latitude zone size
 		    double Dlat = IsOddFormat ? 360.0/59.0 : 360.0/60.0;
@@ -424,6 +427,12 @@ namespace LibADSB
     //		System.out.println("Loc: EncLon: "+CPREncodedLon+
     //				" m: "+m+" Dlon: "+Dlon+ " Rlon2: "+Rlon2);
 		
+		    // reject a decoded latitude past a pole
+		    if ((Rlat < -90) || (Rlat > 90))
+			    throw new BadFormatException("Locally decoded latitude is outside -90..+90 deg.");
+		    // normalize longitude to -180..+180
+		    Rlon = mod(Rlon + 180.0, 360.0) - 180.0;
+
 		    return new double[] {Rlat,Rlon}; 
 	    }
 
