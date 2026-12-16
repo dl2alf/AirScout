@@ -354,6 +354,10 @@ namespace LibADSB
 		    if (Rlat0 <= -270 && Rlat0 >= -360) Rlat0 += 360;
 		    if (Rlat1 <= -270 && Rlat1 >= -360) Rlat1 += 360;
 
+		    // reject impossible latitudes (pair of messages which do not belong together)
+		    if ((Rlat0 < -90) || (Rlat0 > 90) || (Rlat1 < -90) || (Rlat1 > 90))
+			    throw new BadFormatException("Decoded latitude is outside -90..+90 deg, messages do not belong together.");
+
 		    // ensure that the number of even longitude zones are equal
 		    if (NL(Rlat0) != NL(Rlat1))
 			    throw new PositionStraddleException(
