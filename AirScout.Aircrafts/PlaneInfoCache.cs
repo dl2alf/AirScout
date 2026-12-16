@@ -23,6 +23,16 @@ namespace AirScout.Aircrafts
             return turn;
         }
 
+        private static double TransportTrack(double lat, double lon, LatLon.GPoint newpos, double track, double dist)
+        {
+            // returns the local course at newpos when following the great circle
+            // which starts at (lat, lon) with initial course track
+            // the course changes along a great circle, so the initial course is not valid at newpos
+            if ((newpos == null) || (dist == 0))
+                return track;
+            return NormalizeTrack(LatLon.Bearing(newpos.Lat, newpos.Lon, lat, lon) + 180.0);
+        }
+
         private static double NormalizeTrack(double track)
         {
             // normalizes a track to [0..360)
@@ -209,10 +219,11 @@ namespace AirScout.Aircrafts
                 if (Math.Abs(TrackTurn(info.Track, calctrack)) < 45)
                 {
                     // valid --> use the calculated values
+                    // transport the course along the great circle to the new position
+                    info.Track = TransportTrack(info.Lat, info.Lon, newpos, track, dist);
                     info.Lat = newpos.Lat;
                     info.Lon = newpos.Lon;
                     info.Alt = alt;
-                    info.Track = track;
                     info.Speed = speed;
                     info.Time = at;
 
@@ -228,6 +239,8 @@ namespace AirScout.Aircrafts
             dist = speed_kmh * (at - info.Time).TotalHours;
             // estimate new position 
             newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, dist);
+            // transport the course along the great circle to the new position
+            info.Track = TransportTrack(info.Lat, info.Lon, newpos, info.Track, dist);
             info.Lat = newpos.Lat;
             info.Lon = newpos.Lon;
             info.Time = at;
@@ -347,6 +360,8 @@ namespace AirScout.Aircrafts
                     double dist = speed * (at - info.Time).TotalHours;
                     // estimate new position 
                     LatLon.GPoint newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, dist);
+                    // transport the course along the great circle to the new position
+                    info.Track = TransportTrack(info.Lat, info.Lon, newpos, info.Track, dist);
                     info.Lat = newpos.Lat;
                     info.Lon = newpos.Lon;
                     info.Time = at;
