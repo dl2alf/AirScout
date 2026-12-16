@@ -816,10 +816,15 @@ namespace ScoutBase.Core
             }
             catch (Exception ex)
             {
+                // report fixed categories and the numeric HTTP status only
+                // never the address (may contain credentials) or the exception text
                 if (ex is WebException )
-                    Console.WriteLine("[DownloadFileFromWeb] WebException while reading address: " + address + "\n" + "URI of orginal request=" + address + "\n" + "URI of responding server=" + "\n" + ex.ToString());
+                {
+                    HttpWebResponse errorresponse = ((WebException)ex).Response as HttpWebResponse;
+                    Console.WriteLine("[DownloadFileFromWeb] WebException while reading address: status=" + ((WebException)ex).Status.ToString() + ((errorresponse != null) ? ", HTTP " + ((int)errorresponse.StatusCode).ToString() : ""));
+                }
                 else
-                    Console.WriteLine("[DownloadFileFromWeb] Error while reading address: " + address + "\n" + ex.ToString());
+                    Console.WriteLine("[DownloadFileFromWeb] Error while reading address: " + ex.GetType().Name);
             }
             return false;
         }

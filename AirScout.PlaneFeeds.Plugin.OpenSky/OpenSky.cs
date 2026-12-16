@@ -436,7 +436,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 using (var client = new HttpClient())
                 {
                     var token = GetAccessToken();
-                    Console.WriteLine("Received access token: " + token);
+                    // never print the access token
+                    Console.WriteLine("Received access token.");
                     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
                     var response = client.GetAsync(url).Result;
                     response.EnsureSuccessStatusCode();
@@ -457,8 +458,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             // check for errors
             if (!json.StartsWith("{"))
             {
-                // report the first characters of response
-                throw new Exception("Response: " + json.Substring(0, 80));
+                // report a fixed category only, never the response text
+                throw new Exception("Invalid response: not a JSON object (" + json.Length.ToString() + " characters).");
             }
             // save raw data to file if enabled
             if (Settings.SaveToFile)
