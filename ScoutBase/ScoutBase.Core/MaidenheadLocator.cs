@@ -116,14 +116,21 @@ namespace ScoutBase.Core
                 return false;
             for (int i = 0; i < maidenheadLocator.Length; i++)
             {
-                if ((i % 4) <= 1)
+                if (i < 2)
+                {
+                    // field letters: A..R only
+                    if ((maidenheadLocator[i] < 'A') || (maidenheadLocator[i] > 'R'))
+                        return false;
+                }
+                else if ((i % 4) <= 1)
                 {
                     if ((maidenheadLocator[i] < 'A') || (maidenheadLocator[i] > 'X'))
                         return false;
                 }
                 else
                 {
-                    if (!char.IsDigit(maidenheadLocator[i]))
+                    // ASCII digits only (char.IsDigit accepts any Unicode decimal digit)
+                    if ((maidenheadLocator[i] < '0') || (maidenheadLocator[i] > '9'))
                         return false;
                 }
             }
@@ -312,13 +319,15 @@ namespace ScoutBase.Core
                     int latitudeZone;
                     int longitudeZone;
                     {
-                        longitudeZone = GetZone(longitudeWork, width);
+                        // cap at the last zone, so that +180 is handled like 179.999...
+                        longitudeZone = Math.Min(GetZone(longitudeWork, width), zones - 1);
                         {
                             char locatorCharacter = (char)(firstCharacter + longitudeZone);
                             locatorCharacters.Add(locatorCharacter);
                         }
 
-                        latitudeZone = GetZone(latitudeWork, height);
+                        // cap at the last zone, so that +90 is handled like 89.999...
+                        latitudeZone = Math.Min(GetZone(latitudeWork, height), zones - 1);
                         {
                             char locatorCharacter = (char)(firstCharacter + latitudeZone);
                             locatorCharacters.Add(locatorCharacter);
