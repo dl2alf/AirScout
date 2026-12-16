@@ -538,10 +538,13 @@ namespace ScoutBase.Propagation
             {
 
             //                sw.WriteLine("i;dist1;dist2;f1c1;f1c2;elv;eps1;eps1_min;eps2;eps2_min");
+                // the path length: the last sample lies up to one step short of station 2
+                double distance = LatLon.Distance(lat1, lon1, lat2, lon2);
                 for (int i = 0; i < ep.Count; i++)
                 {
                     double dist1 = i * stepwidth / 1000.0;
-                    double dist2 = (ep.Count - i - 1) * stepwidth / 1000.0;
+                    // sample i lies at distance - dist1 from station 2
+                    double dist2 = Math.Max(distance - dist1, 0);
                     double f1c1 = ScoutBase.Core.Propagation.F1Radius(qrg, dist1, dist2) * f1_clearance;
                     double f1c2 = ScoutBase.Core.Propagation.F1Radius(qrg, dist2, dist1) * f1_clearance;
                     double nf = NearFieldSuppression / 1000.0;
