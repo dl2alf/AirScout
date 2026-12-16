@@ -468,12 +468,12 @@ namespace ScoutBase.Core
 
         public static double km_mi(double km)
         {
-            return km * 1.609;
+            return km / 1.609344;
         }
 
         public static double mi_km(double mi)
         {
-            return mi / 1.609;
+            return mi * 1.609344;
         }
     }
 
