@@ -7950,6 +7950,35 @@ namespace AirScout
             return true;
         }
 
+        private double Track_WholeAzimuth(double az)
+        {
+            // round azimuth to a whole degree first, then wrap to 0..359 for a "000" formatted value
+            // so that e.g. 359.6 becomes 000 instead of 360; non-finite values become 0
+            if (double.IsNaN(az) || double.IsInfinity(az))
+                return 0;
+            double a = Math.Round(az, MidpointRounding.AwayFromZero) % 360;
+            if (a < 0)
+                a += 360;
+            // avoid negative zero
+            if (a == 0)
+                a = 0;
+            return a;
+        }
+
+        private double Track_WholeElevation(double el)
+        {
+            // round elevation to a whole degree first, then clamp to 0..90 for a "000" formatted value
+            // so that a negative elevation never becomes -005; non-finite values become 0
+            if (double.IsNaN(el) || double.IsInfinity(el))
+                return 0;
+            double e = Math.Round(el, MidpointRounding.AwayFromZero);
+            if (e <= 0)
+                e = 0;
+            if (e > 90)
+                e = 90;
+            return e;
+        }
+
         private bool Track_UDP_WinTest(UdpClient client, IPEndPoint ip, double az, double el)
         {
             // send UDP broadcast like Win-Test
@@ -7957,7 +7986,7 @@ namespace AirScout
             if ((client == null) || (ip == null))
                 if (client == null)
                     throw new NullReferenceException("[UDP]: Client and/or IP endpoint not initialized.");
-            wtMessage msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + az.ToString("000"));
+            wtMessage msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + Track_WholeAzimuth(az).ToString("000"));
             byte[] bytes = msg.ToBytes();
             client.Send(bytes, bytes.Length, ip);
             return true;
@@ -7970,10 +7999,10 @@ namespace AirScout
             if ((client == null) || (ip == null))
                 throw new NullReferenceException("[UDP]: Client and/or IP endpoint not initialized.");
             wtMessage msg;
-            msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + az.ToString("000"));
+            msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + Track_WholeAzimuth(az).ToString("000"));
             byte[] bytes = msg.ToBytes();
             client.Send(bytes, bytes.Length, ip);
-            msg = new wtMessage(WTMESSAGES.SETELEVATION, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + el.ToString("000"));
+            msg = new wtMessage(WTMESSAGES.SETELEVATION, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + Track_WholeElevation(el).ToString("000"));
             bytes = msg.ToBytes();
             client.Send(bytes, bytes.Length, ip);
             // new: high precision az/el
@@ -8032,7 +8061,7 @@ namespace AirScout
                 throw new FormatException("[Serial]: Wrong serial data format.");
             }
             // set azimuth value --> no feedback
-            Serial_SendCommand(sp, "M" + az.ToString("000"), false);
+            Serial_SendCommand(sp, "M" + Track_WholeAzimuth(az).ToString("000"), false);
             return true;
         }
 
@@ -8056,7 +8085,7 @@ namespace AirScout
                 throw new FormatException("[Serial]: Wrong serial data format.");
             }
             // set azimuth value --> no feedback
-            Serial_SendCommand(sp, "W" + az.ToString("000") + " " + el.ToString("000"), false);
+            Serial_SendCommand(sp, "W" + Track_WholeAzimuth(az).ToString("000") + " " + Track_WholeElevation(el).ToString("000"), false);
             return true;
         }
 
