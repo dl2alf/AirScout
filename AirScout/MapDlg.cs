@@ -7729,24 +7729,48 @@ namespace AirScout
                     string json = readStream.ReadToEnd();
                     if (!json.StartsWith("["))
                         throw (new FormatException("Format Exception: Not a JSON file."));
-                    // split the JSON string
-                    // a[1] contains the header 
-                    // h contains alle header items
-                    // d contains all data items
-                    string[] a = json.Split('[');
-                    a[1] = a[1].Replace(":", ",");
-                    string[] h = a[1].Split(',');
-                    a[2] = a[2].Replace("\r\n", "");
-                    a[2] = a[2].Remove(a[2].IndexOf("]") - 1);
-                    a[2] = a[2].Replace(",", ";");
-                    a[2] = a[2].Replace(".", ",");
-                    double[] d = System.Array.ConvertAll(a[2].Split(';'), new Converter<string, double>(Double.Parse));
-                    // get the time stamp
-                    long l = (long)System.Convert.ToDouble(h[1], CultureInfo.InvariantCulture);
-                    DateTime utc = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                    utc = utc.AddSeconds(l);
-                    // get number of bins
-                    int count = System.Convert.ToInt32(h[13]);
+                    // parse the JSON export completely: [ {header}, [bin, bin, ...] ]
+                    // the header contains the time stamp as 1st item and the number of bins as 7th item
+                    // numbers are read independent of the local culture
+                    double[] d;
+                    DateTime utc;
+                    int count;
+                    try
+                    {
+                        JArray root = JArray.Parse(json);
+                        List<JProperty> h = ((JObject)root[0]).Properties().ToList();
+                        JArray bins = (JArray)root[1];
+                        // get the time stamp (checked UTC epoch seconds)
+                        if ((h[0].Value.Type != JTokenType.Integer) && (h[0].Value.Type != JTokenType.Float))
+                            throw new FormatException("time stamp");
+                        double t = h[0].Value.ToObject<double>();
+                        if (double.IsNaN(t) || double.IsInfinity(t))
+                            throw new FormatException("time stamp");
+                        long l = checked((long)t);
+                        utc = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
+                        utc = utc.AddSeconds(l);
+                        // get number of bins, must be positive and match the complete bin array
+                        if (h[6].Value.Type != JTokenType.Integer)
+                            throw new FormatException("bin count");
+                        count = h[6].Value.ToObject<int>();
+                        if ((count <= 0) || (count != bins.Count))
+                            throw new FormatException("bin count");
+                        // get all bins, only finite numeric levels are accepted
+                        d = new double[bins.Count];
+                        for (int i = 0; i < bins.Count; i++)
+                        {
+                            if ((bins[i].Type != JTokenType.Integer) && (bins[i].Type != JTokenType.Float))
+                                throw new FormatException("bin value");
+                            d[i] = bins[i].ToObject<double>();
+                            if (double.IsNaN(d[i]) || double.IsInfinity(d[i]))
+                                throw new FormatException("bin value");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // report a fixed category only, never the received payload
+                        throw new FormatException("Format Exception: Invalid FFT data (" + ((ex is FormatException) ? ex.Message : ex.GetType().Name) + ").");
+                    }
                     msg = "FFT-Data received: " + count.ToString() + "bins. F1=" + f1.ToString() + "Hz, F2=" + f2.ToString() + "Hz";
                     bw_SpecLab_Receive.ReportProgress(1, msg);
                     double max = d.Max();
