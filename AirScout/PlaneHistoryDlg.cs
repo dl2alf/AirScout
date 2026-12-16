@@ -91,7 +91,10 @@ namespace AirScout
                             if (i > 0)
                             {
                                 dist = LatLon.Distance(AircraftPositions[i - 1].Lat, AircraftPositions[i - 1].Lon, AircraftPositions[i].Lat, AircraftPositions[i].Lon);
-                                av_speed = dist/(AircraftPositions[i].LastUpdated - AircraftPositions[i - 1].LastUpdated).TotalHours;
+                                double hours = (AircraftPositions[i].LastUpdated - AircraftPositions[i - 1].LastUpdated).TotalHours;
+                                // avoid writing Infinity/NaN on a zero or negative time difference
+                                if (hours > 0)
+                                    av_speed = dist / hours;
                             }
                             sw.WriteLine(AircraftPositions[i].LastUpdated.ToString("yyyy-MM-dd HH:mm:ss") + ";" +
                                 AircraftPositions[i].Hex + ";" +
@@ -133,7 +136,10 @@ namespace AirScout
                             if (i > 0)
                             {
                                 dist = LatLon.Distance(AircraftPositions[i - 1].Lat, AircraftPositions[i - 1].Lon, AircraftPositions[i].Lat, AircraftPositions[i].Lon);
-                                av_speed = dist / (AircraftPositions[i].LastUpdated - AircraftPositions[i - 1].LastUpdated).TotalHours;
+                                double hours = (AircraftPositions[i].LastUpdated - AircraftPositions[i - 1].LastUpdated).TotalHours;
+                                // avoid writing Infinity/NaN on a zero or negative time difference
+                                if (hours > 0)
+                                    av_speed = dist / hours;
                             }
                             sw.WriteLine(AircraftPositions[i].LastUpdated.ToString("yyyy-MM-dd HH:mm:ss") + ";" +
                                 AircraftPositions[i].Hex + ";" +
