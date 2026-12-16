@@ -36,7 +36,7 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
 
         [Browsable(true)]
         [CategoryAttribute("Web Feed")]
-        [DescriptionAttribute("Base URL for website.")]
+        [DescriptionAttribute("Base URL for website. Do not put credentials into the URL path: the URL is served to the local network by the AirScout web server.")]
         [DefaultValue("http://localhost:7780/VirtualRadar/AircraftList.json?fSBnd=%MINLAT%&fNBnd=%MAXLAT%&fWBnd=%MINLON%&fEBnd=%MAXLON%")]
         public string URL { get; set; }
 
@@ -55,7 +55,7 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
 
         [Browsable(true)]
         [CategoryAttribute("Web Feed (redundant)")]
-        [DescriptionAttribute("Base URL for redundant website.")]
+        [DescriptionAttribute("Base URL for redundant website. Do not put credentials into the URL path: the URL is served to the local network by the AirScout web server.")]
         [DefaultValue("")]
         public string URL2 { get; set; }
 

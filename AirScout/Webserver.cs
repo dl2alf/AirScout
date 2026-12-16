@@ -1151,6 +1151,93 @@ namespace AirScout
             return json;
         }
 
+        // the %NAME% placeholders the web page substitutes into a plane feed URL (airscout.feeds.js)
+        private static readonly string[] PublicUrlPlaceholders = new string[] { "MINLAT", "MAXLAT", "MINLON", "MAXLON", "MINALTM", "MAXALTM", "MINALTFT", "MAXALTFT", "UNIXTIME", "MYLAT", "MYLON", "MINDISTKM", "MAXDISTKM", "LASTDV" };
+
+        private static bool IsPublicUrlPlaceholderValue(string value)
+        {
+            // true if value is a non-empty sequence of placeholders separated only by ',', ';' or whitespace
+            // (no literal text that could carry a credential)
+            string rest = value;
+            bool placeholder = false;
+            while (true)
+            {
+                rest = rest.TrimStart(',', ';', ' ', '\t');
+                if (rest.Length == 0)
+                    return placeholder;
+                if (!rest.StartsWith("%"))
+                    return false;
+                int end = rest.IndexOf('%', 1);
+                if (end < 0)
+                    return false;
+                string name = rest.Substring(1, end - 1);
+                if (!PublicUrlPlaceholders.Any(p => String.Compare(p, name, true, CultureInfo.InvariantCulture) == 0))
+                    return false;
+                placeholder = true;
+                rest = rest.Substring(end + 1);
+            }
+        }
+
+        public static string ScrubPublicUrl(string raw, bool keepplaceholders)
+        {
+            // returns an URL as served to the local network: userinfo and fragment are removed,
+            // the query keeps only parameters whose value is a page placeholder (keepplaceholders = true) or is dropped completely
+            // anything which is not a clean absolute http/https/ws/wss URL is not served (empty string)
+            // ATTENTION: a credential in the URL path cannot be removed and still reaches the local network --> do not put credentials into the path
+            if (String.IsNullOrEmpty(raw))
+                return "";
+            Uri uri;
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out uri))
+                return "";
+            string scheme = uri.Scheme.ToLowerInvariant();
+            if ((scheme != "http") && (scheme != "https") && (scheme != "ws") && (scheme != "wss"))
+                return "";
+            // more than one '@' --> ambiguous credential boundary, do not serve
+            if (raw.Count(c => c == '@') > 1)
+                return "";
+            // an '@' outside the userinfo (e.g. a '?' or '#' inside a password) --> ambiguous credential boundary, do not serve
+            if (String.IsNullOrEmpty(uri.UserInfo) && raw.Contains("@"))
+                return "";
+            int start = raw.IndexOf("://");
+            if (start < 0)
+                return "";
+            start += 3;
+            // split authority from the rest (path, query, fragment)
+            int end = raw.IndexOfAny(new char[] { '/', '?', '#', '\\' }, start);
+            string authority = (end < 0) ? raw.Substring(start) : raw.Substring(start, end - start);
+            string rest = (end < 0) ? "" : raw.Substring(end);
+            // remove userinfo
+            if (authority.Contains("@"))
+                authority = authority.Substring(authority.IndexOf('@') + 1);
+            if (String.IsNullOrEmpty(authority))
+                return "";
+            // remove fragment
+            if (rest.Contains("#"))
+                rest = rest.Substring(0, rest.IndexOf('#'));
+            // filter query
+            string path = rest;
+            string query = "";
+            if (rest.Contains("?"))
+            {
+                path = rest.Substring(0, rest.IndexOf('?'));
+                query = rest.Substring(rest.IndexOf('?') + 1);
+            }
+            List<string> kept = new List<string>();
+            if (keepplaceholders)
+            {
+                foreach (string par in query.Split('&', ';'))
+                {
+                    int eq = par.IndexOf('=');
+                    if (eq < 0)
+                        continue;
+                    string value = par.Substring(eq + 1);
+                    if ((value.Length > 0) && IsPublicUrlPlaceholderValue(value))
+                        kept.Add(par);
+                }
+            }
+            return raw.Substring(0, start) + authority + path + ((kept.Count > 0) ? "?" + String.Join("&", kept) : "");
+        }
+
         private string DeliverPlaneFeedSettings(WebServerDelivererArgs args, string paramstr)
         {
             string json = "";
@@ -1186,7 +1273,26 @@ namespace AirScout
                     KeyValuePair<string, object> feed = new KeyValuePair<string, object>(Properties.Settings.Default.Planes_PlaneFeed3, planefeed3.GetSettings());
                     l.Add(feed);
                 }
-                json = JsonConvert.SerializeObject(l);
+                // do not serve credentials to the local network:
+                // scrub the feed URLs (keep only the page placeholders in the query) and blank user names/passwords
+                JArray feeds = JArray.FromObject(l);
+                foreach (JToken feed in feeds)
+                {
+                    JObject feedsettings = feed["Value"] as JObject;
+                    if (feedsettings == null)
+                        continue;
+                    foreach (string name in new string[] { "URL", "URL2" })
+                    {
+                        if ((feedsettings[name] != null) && (feedsettings[name].Type == JTokenType.String))
+                            feedsettings[name] = ScrubPublicUrl((string)feedsettings[name], true);
+                    }
+                    foreach (string name in new string[] { "Username", "Password", "Username2", "Password2" })
+                    {
+                        if ((feedsettings[name] != null) && (feedsettings[name].Type == JTokenType.String))
+                            feedsettings[name] = "";
+                    }
+                }
+                json = feeds.ToString(Newtonsoft.Json.Formatting.None);
 
                 // convert to Name/Value
                 json = json.Replace("\"Key\":", "\"Name\":");
