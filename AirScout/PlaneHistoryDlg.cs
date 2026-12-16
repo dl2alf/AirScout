@@ -129,18 +129,23 @@ namespace AirScout
                     using (StreamWriter sw = new StreamWriter(Dlg.FileName))
                     {
                         sw.WriteLine("time;hex;call;lat[deg];lon[deg];alt[m];track[deg];speed[kmh];dist[km];av_speed[km/h]");
+                        // several aircraft can share one call --> difference only against the previous row of the same hex
+                        Dictionary<string, AircraftPositionDesignator> lastbyhex = new Dictionary<string, AircraftPositionDesignator>();
                         for (int i = 0; i < AircraftPositions.Count; i++)
                         {
                             double dist = 0;
                             double av_speed = 0;
-                            if (i > 0)
+                            string hex = (AircraftPositions[i].Hex != null) ? AircraftPositions[i].Hex : "";
+                            AircraftPositionDesignator prev;
+                            if (lastbyhex.TryGetValue(hex, out prev))
                             {
-                                dist = LatLon.Distance(AircraftPositions[i - 1].Lat, AircraftPositions[i - 1].Lon, AircraftPositions[i].Lat, AircraftPositions[i].Lon);
-                                double hours = (AircraftPositions[i].LastUpdated - AircraftPositions[i - 1].LastUpdated).TotalHours;
+                                dist = LatLon.Distance(prev.Lat, prev.Lon, AircraftPositions[i].Lat, AircraftPositions[i].Lon);
+                                double hours = (AircraftPositions[i].LastUpdated - prev.LastUpdated).TotalHours;
                                 // avoid writing Infinity/NaN on a zero or negative time difference
                                 if (hours > 0)
                                     av_speed = dist / hours;
                             }
+                            lastbyhex[hex] = AircraftPositions[i];
                             sw.WriteLine(AircraftPositions[i].LastUpdated.ToString("yyyy-MM-dd HH:mm:ss") + ";" +
                                 AircraftPositions[i].Hex + ";" +
                                 AircraftPositions[i].Call + ";" +
