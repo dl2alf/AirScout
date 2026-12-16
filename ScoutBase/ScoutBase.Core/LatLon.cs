@@ -134,7 +134,7 @@ namespace ScoutBase.Core
             double by = Math.Cos(lat / 180 * Math.PI) * Math.Sin(-aslondiff / 180 * Math.PI);
             double latm = Math.Atan2(Math.Sin(mylat / 180 * Math.PI) + Math.Sin(lat / 180 * Math.PI), Math.Sqrt((Math.Cos(mylat / 180 * Math.PI) + bx) * (Math.Cos(mylat / 180 * Math.PI) + bx) + by * by)) / Math.PI * 180;
             double lonm = mylon + Math.Atan2(by, Math.Cos(mylat / 180 * Math.PI) + bx) / Math.PI * 180;
-            return new GPoint(latm, lonm);
+            return new GPoint(latm, WrapLongitude(lonm));
         }
 
         public static GPoint DestinationPoint(double mylat, double mylon, double bearing, double distance)
