@@ -496,7 +496,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                                 continue;
                             }
                             // get type info
-                            plane.Type = ReadPropertyString(ac, 5);
+                            // the state vector does not carry an ICAO type (index 5 is the longitude), leave it to enrichment
+                            plane.Type = "";
 
                             // discard planes on ground
                             bool onground = ReadPropertyBool(ac, 8);
