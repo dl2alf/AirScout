@@ -485,8 +485,9 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                             // registration is not provided
                             plane.Reg = "";
                             // get position timestamp in sec
-                            int l = ReadPropertyInt(ac, 3);
-                            if (l != int.MinValue)
+                            // read as checked signed 64-bit epoch seconds (not limited to 32 bit)
+                            long l = ReadPropertyLong(ac, 3);
+                            if (l != long.MinValue)
                             {
                                 DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0);
                                 timestamp = timestamp.AddSeconds(l);
@@ -570,6 +571,22 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 // do nothing if something went wrong
             }
             return i;
+        }
+
+        private long ReadPropertyLong(dynamic o, int propertyindex)
+        {
+            long l = long.MinValue;
+            try
+            {
+                double d = ReadPropertyDouble(o, propertyindex);
+                if ((d != double.MinValue) && !double.IsNaN(d) && (d > long.MinValue) && (d < long.MaxValue))
+                    l = checked((long)d);
+            }
+            catch
+            {
+                // do nothing if something went wrong
+            }
+            return l;
         }
 
         private double ReadPropertyDouble(dynamic o, int propertyindex)

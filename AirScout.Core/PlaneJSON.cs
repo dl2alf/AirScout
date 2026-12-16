@@ -31,7 +31,7 @@ namespace AirScout.Core
         public string Manufacturer { get; set; }
         public string Model { get; set; }
         public string Reg { get; set; }
-        public int? Time { get; set; }
+        public long? Time { get; set; }
 
         public PlaneJSON()
         {

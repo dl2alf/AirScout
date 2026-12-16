@@ -289,11 +289,11 @@ namespace AirScout.PlaneFeeds.Plugin.AirScoutServer
             // nothing to do
         }
 
-        private DateTime UNIXTimeToDateTime(int ut)
+        private DateTime UNIXTimeToDateTime(long ut)
         {
-            if (ut == int.MinValue)
+            if (ut == long.MinValue)
                 return DateTime.MinValue;
-            else if (ut == int.MaxValue)
+            else if (ut == long.MaxValue)
                 return DateTime.MaxValue;
             DateTime dt = new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
             return dt.AddSeconds(ut);
@@ -375,7 +375,7 @@ namespace AirScout.PlaneFeeds.Plugin.AirScoutServer
                             plane.Category = 0;
                             plane.Manufacturer = "";
                             plane.Model = "";
-                            plane.Time = UNIXTimeToDateTime((int)ac[10]);
+                            plane.Time = UNIXTimeToDateTime((long)ac[10]);
                             planes.Add(plane);
                         }
                         catch (Exception ex)
@@ -407,7 +407,7 @@ namespace AirScout.PlaneFeeds.Plugin.AirScoutServer
                             plane.Category = (ac.Category != null) ? (int)ac.Category : 0;
                             plane.Manufacturer = !String.IsNullOrEmpty(ac.Manufacturer) ? ac.Manufacturer : "";
                             plane.Model = !String.IsNullOrEmpty(ac.Model) ? ac.Model : "";
-                            plane.Time = (ac.Time != null) ? UNIXTimeToDateTime((int)ac.Time) : DateTime.MinValue;
+                            plane.Time = (ac.Time != null) ? UNIXTimeToDateTime((long)ac.Time) : DateTime.MinValue;
                             planes.Add(plane);
                         }
                         catch (Exception ex)
