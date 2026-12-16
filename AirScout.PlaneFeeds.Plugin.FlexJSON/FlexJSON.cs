@@ -707,16 +707,47 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             if (!IsInt(s) && !IsDouble(s))
                 return false;
             double d = To_Double(s);
+            // use the same unit bounds as the conversion
+            return IsAltInRange(d);
+        }
+
+        // units are normalized once (trimmed, case-insensitive)
+        private bool IsMetricAlt()
+        {
+            return (Settings.Units_Alt != null) && (Settings.Units_Alt.Trim().ToLower() == "m");
+        }
+
+        private bool IsMetricSpeed()
+        {
+            return (Settings.Units_Speed != null) && (Settings.Units_Speed.Trim().ToLower() == "km/h");
+        }
+
+        // altitude bounds in the configured unit: 0..30000 m or 0..100000 ft
+        private bool IsAltInRange(double d)
+        {
+            if (double.IsNaN(d) || double.IsInfinity(d) || (d == double.MinValue))
+                return false;
             // don't accept negative values though they might occur
             if (d < 0)
                 return false;
-            if ((Settings.Units_Alt.ToLower() == "m ") && (d > 30000))
-                return false;
+            if (IsMetricAlt())
+                return d <= 30000;
             // assuming altitude in feet
-            if (d > 100000)
+            return d <= 100000;
+        }
+
+        // speed bounds in the configured unit: 0..1000 km/h or 0..550 kts
+        private bool IsSpeedInRange(double d)
+        {
+            if (double.IsNaN(d) || double.IsInfinity(d) || (d == double.MinValue))
                 return false;
-            // all checks passed
-            return true;
+            if (d < 0)
+                return false;
+            // don't accept higher values though they might occur
+            if (IsMetricSpeed())
+                return d <= 1000;
+            // assuming speed in kts
+            return d <= 550;
         }
 
         private bool IsTrack(string s)
@@ -741,16 +772,8 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             if (!IsInt(s) && !IsDouble(s))
                 return false;
             double d = To_Double(s);
-            if (d < 0)
-                return false;
-            // don't accept higher values though they might occur
-            if ((Settings.Units_Speed.ToLower() == "km/h ") && (d > 1000))
-                return false;
-            // assuming speed in kts
-            if (d > 550)
-                return false;
-            // all checks passed
-            return true;
+            // use the same unit bounds as the conversion
+            return IsSpeedInRange(d);
         }
 
         private bool IsReg(string s)
@@ -937,20 +960,20 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
         }
 
 
-        public int To_Alt(string s)
+        public double To_Alt(string s)
         {
             s = s.Replace("\"", String.Empty).Trim();
             try
             {
-                // try to convert to integer
-                long alt = System.Convert.ToInt64(s);
-                // convert m to ft
-                if (Settings.Units_Alt.ToLower() == "m")
-                    alt = (int)((double)alt * 3.28084);
-                // check bounds
-                if ((alt < 0) || (alt > 100000))
+                // convert to double, keep finite fractions
+                double alt = To_Double(s);
+                // check bounds in the configured unit
+                if (!IsAltInRange(alt))
                     return int.MinValue;
-                return (int)alt;
+                // convert m to ft
+                if (IsMetricAlt())
+                    alt = alt * 3.28084;
+                return alt;
             }
             catch (Exception ex)
             {
@@ -959,17 +982,17 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             return int.MinValue;
         }
 
-        public int To_Track(string s)
+        public double To_Track(string s)
         {
             s = s.Replace("\"", String.Empty).Trim();
             try
             {
-                // try to convert to integer
-                long track = System.Convert.ToInt64(s);
+                // convert to double, keep finite fractions
+                double track = To_Double(s);
                 // check bounds
-                if ((track < 0) || (track > 360))
+                if (double.IsNaN(track) || (track < 0) || (track > 360))
                     return int.MinValue;
-                return (int)track;
+                return track;
             }
             catch (Exception ex)
             {
@@ -978,19 +1001,20 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             return int.MinValue;
         }
 
-        public int To_Speed(string s)
+        public double To_Speed(string s)
         {
             s = s.Replace("\"", String.Empty).Trim();
             try
             {
-                // try to convert to integer
-                long speed = System.Convert.ToInt64(s);
-                // convert km/h to kts
-                if (Settings.Units_Speed.ToLower() == "km/h")
-                    return (int)((double)speed / 1.852);
-                if ((speed < 0) || (speed > 550))
+                // convert to double, keep finite fractions
+                double speed = To_Double(s);
+                // check bounds in the configured unit
+                if (!IsSpeedInRange(speed))
                     return int.MinValue;
-                return (int)speed;
+                // convert km/h to kts
+                if (IsMetricSpeed())
+                    return speed / 1.852;
+                return speed;
             }
             catch (Exception ex)
             {
