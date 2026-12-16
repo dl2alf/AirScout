@@ -78,6 +78,8 @@ namespace AirScout.Core
 
         public LatLon.GPoint IntPoint = null;
         public double IntQRB = double.MaxValue;
+        // directed distance [km] along the plane's forward track to a genuine crossing of the path, NaN if no forward crossing (no ETA)
+        public double ForwardDist = double.NaN;
         public double AltDiff = 0;
         public int Potential = 0;
         public double Eps1 = 0;
@@ -185,6 +187,7 @@ namespace AirScout.Core
             this.Hex = plane.Hex;
             this.IntPoint = plane.IntPoint;
             this.IntQRB = plane.IntQRB;
+            this.ForwardDist = plane.ForwardDist;
             this.Lat = plane.Lat;
             this.Lon = plane.Lon;
             this.Manufacturer = plane.Manufacturer;

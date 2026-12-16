@@ -4866,8 +4866,10 @@ namespace AirScout
             else
                 lon = Math.Abs(info.Lon).ToString("000.00") + "°W";
             int mins = 0;
-            if (info.Speed > 0)
-                mins = (int)(info.IntQRB / UnitConverter.kts_kmh(info.Speed) * 60.0);
+            // ETA is only available for a forward crossing (directed along-track distance)
+            bool hasETA = (info.Speed > 0) && !double.IsNaN(info.ForwardDist);
+            if (hasETA)
+                mins = (int)(info.ForwardDist / UnitConverter.kts_kmh(info.Speed) * 60.0);
             // fill tooltip texts
             m.ToolTipText = info.Call + "\n--------------------";
             if (Properties.Settings.Default.InfoWin_Position)
@@ -4901,7 +4903,12 @@ namespace AirScout
                         m.ToolTipText += "\nDist: " + UnitConverter.km_mi(info.IntQRB).ToString("F0") + "mi";
                 }
                 if (Properties.Settings.Default.InfoWin_Time)
-                    m.ToolTipText += "\nTime: " + (CurrentTime + new TimeSpan(0, mins, 0)).ToString("HH:mm") + " [ " + mins.ToString("") + "min]";
+                {
+                    if (hasETA)
+                        m.ToolTipText += "\nTime: " + (CurrentTime + new TimeSpan(0, mins, 0)).ToString("HH:mm") + " [ " + mins.ToString("") + "min]";
+                    else
+                        m.ToolTipText += "\nTime: n/a";
+                }
                 if (Properties.Settings.Default.InfoWin_Angle)
                     m.ToolTipText += "\nAngle: " + (info.Angle / Math.PI * 180.0).ToString("F0") + "°";
                 if (Properties.Settings.Default.InfoWin_Epsilon)
@@ -4983,7 +4990,8 @@ namespace AirScout
                             case 100:
                                 gmo_Planes.Markers.Add(CreatePlaneDetailed(plane, isselected));
                                 // set alarm
-                                if (plane.IntQRB < Properties.Settings.Default.Alarm_Distance)
+                                // only for a forward crossing (ETA available), forward distance strictly below alarm distance
+                                if (!double.IsNaN(plane.ForwardDist) && (plane.ForwardDist < Properties.Settings.Default.Alarm_Distance))
                                 {
                                     alarm = true;
                                     alarm_msg = plane.Call;
@@ -4992,7 +5000,8 @@ namespace AirScout
                             case 75:
                                 gmo_Planes.Markers.Add(CreatePlaneDetailed(plane, isselected));
                                 // set alarm
-                                if (plane.IntQRB < Properties.Settings.Default.Alarm_Distance)
+                                // only for a forward crossing (ETA available), forward distance strictly below alarm distance
+                                if (!double.IsNaN(plane.ForwardDist) && (plane.ForwardDist < Properties.Settings.Default.Alarm_Distance))
                                 {
                                     alarm = true;
                                     alarm_msg = plane.Call;
@@ -5170,8 +5179,8 @@ namespace AirScout
                         ActivePlanes.Add(plane.Hex, plane);
                     }
                     // maintain nearest plane info
-                    // check if plane is within MaxDistance
-                    if (plane.IntQRB < Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance)
+                    // check if plane is within MaxDistance (inclusive, same as near classification)
+                    if (plane.IntQRB <= Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance)
                     {
                         if (NearestPlane == null)
                         {
@@ -7278,12 +7287,13 @@ namespace AirScout
                 {
                     foreach (PlaneInfo planeinfo in nearestplanes)
                     {
-                        if ((planeinfo.IntPoint != null) && (planeinfo.Potential > 0))
+                        // omit planes without a forward crossing (no ETA available)
+                        if ((planeinfo.IntPoint != null) && (planeinfo.Potential > 0) && (planeinfo.Speed > 0) && !double.IsNaN(planeinfo.ForwardDist))
                         {
                             int mins = 0;
                             if (planeinfo.Speed > 0)
-                                mins = (int)(planeinfo.IntQRB / (double)planeinfo.Speed / 1.852 * 60.0);
-                            planes = planes + planeinfo.Call + "," + PlaneCategories.GetShortStringValue(planeinfo.Category) + "," + ((int)planeinfo.IntQRB).ToString() + "," + planeinfo.Potential.ToString() + "," + mins.ToString() + ",";
+                                mins = (int)(planeinfo.ForwardDist / (double)planeinfo.Speed / 1.852 * 60.0);
+                            planes = planes + planeinfo.Call + "," + PlaneCategories.GetShortStringValue(planeinfo.Category) + "," + ((int)planeinfo.ForwardDist).ToString() + "," + planeinfo.Potential.ToString() + "," + mins.ToString() + ",";
                             count++;
                         }
                     }
