@@ -99,12 +99,39 @@ namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
 
         private static bool BitSet(byte b, int bit) => ((b >> bit) & 1) != 0;
 
+        // size limits per poll: 16 MiB compressed, 32 MiB raw/decoded and a 32 MiB (2^25) zstd window
+        public const int MAX_COMPRESSED_BYTES = 16 * 1024 * 1024;
+        public const int MAX_RAW_BYTES = 32 * 1024 * 1024;
+        private const int MAX_WINDOW_LOG = 25;
+
         public static byte[] Decompress(byte[] data)
         {
             NativeLoader.LoadLibzstd();
-            using (var decompressor = new Decompressor())
+            var options = new DecompressionOptions(null, new Dictionary<ZSTD_dParameter, int> { { ZSTD_dParameter.ZSTD_d_windowLogMax, MAX_WINDOW_LOG } });
+            using (var decompressor = new Decompressor(options))
             {
-                return decompressor.Unwrap(data);
+                return decompressor.Unwrap(data, MAX_RAW_BYTES);
+            }
+        }
+
+        // reads a response stream, failing with a size error instead of reading more than maxbytes
+        public static byte[] ReadBounded(Stream stream, long contentlength, int maxbytes)
+        {
+            if (contentlength > maxbytes)
+                throw new InvalidDataException("binCraft: response exceeds " + maxbytes + " bytes");
+            using (var ms = new MemoryStream())
+            {
+                byte[] buffer = new byte[81920];
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (ms.Length + read > maxbytes)
+                        throw new InvalidDataException("binCraft: response exceeds " + maxbytes + " bytes");
+                    ms.Write(buffer, 0, read);
+                }
+                if ((contentlength >= 0) && (ms.Length < contentlength))
+                    throw new InvalidDataException("binCraft: truncated response");
+                return ms.ToArray();
             }
         }
 

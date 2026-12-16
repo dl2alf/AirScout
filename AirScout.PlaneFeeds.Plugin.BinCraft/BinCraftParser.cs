@@ -8,18 +8,29 @@ public static class BinCraftParser
     // size of one packed struct binCraft record (no TRACKS_UUID build)
     private const int RECORD_SIZE = 112;
 
+    // size limits per poll: 16 MiB compressed, 32 MiB raw/decoded
+    public const int MAX_COMPRESSED_BYTES = 16 * 1024 * 1024;
+    public const int MAX_RAW_BYTES = 32 * 1024 * 1024;
+
     public static Dictionary<string, object> Parse(byte[] data, bool zstdCompressed = false)
     {
         if (zstdCompressed)
         {
+            if ((data != null) && (data.Length > MAX_COMPRESSED_BYTES))
+                throw new InvalidDataException("binCraft: compressed data exceeds " + MAX_COMPRESSED_BYTES + " bytes");
             NativeLoader.LoadLibzstd();
-            using (var decompressor = new Decompressor())
+            // limit the decoded size to 32 MiB and the zstd window to 32 MiB (2^25)
+            var options = new DecompressionOptions(null, new Dictionary<ZSTD_dParameter, int> { { ZSTD_dParameter.ZSTD_d_windowLogMax, 25 } });
+            using (var decompressor = new Decompressor(options))
             {
-                data = decompressor.Unwrap(data);
+                data = decompressor.Unwrap(data, MAX_RAW_BYTES);
             }
         }
 
         var result = new Dictionary<string, object>();
+
+        if ((data != null) && (data.Length > MAX_RAW_BYTES))
+            throw new InvalidDataException("binCraft: data exceeds " + MAX_RAW_BYTES + " bytes");
 
         // the header occupies one complete record slot, the version is at offset 40
         if ((data == null) || (data.Length < 44))

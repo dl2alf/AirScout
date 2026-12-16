@@ -303,10 +303,10 @@ namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
 
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var stream = resp.GetResponseStream())
-                using (var ms = new MemoryStream())
                 {
-                    stream.CopyTo(ms);
-                    data = ms.ToArray();
+                    // bound the response before parsing: 16 MiB compressed or 32 MiB raw
+                    data = PublicBinCraftParser.ReadBounded(stream, resp.ContentLength,
+                        Settings.Compressed ? PublicBinCraftParser.MAX_COMPRESSED_BYTES : PublicBinCraftParser.MAX_RAW_BYTES);
                     LogMsg(args, "HTTP " + (int)resp.StatusCode + ", " + data.Length + " bytes, content-type=" + resp.ContentType);
                 }
             }

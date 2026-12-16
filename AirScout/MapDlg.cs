@@ -7725,8 +7725,22 @@ namespace AirScout
                     WebResponse myWebResponse = myWebRequest.GetResponse();
                     Stream ReceiveStream = myWebResponse.GetResponseStream();
                     Encoding encode = System.Text.Encoding.GetEncoding("utf-8");
-                    StreamReader readStream = new StreamReader(ReceiveStream, encode);
-                    string json = readStream.ReadToEnd();
+                    // read at most 8 MiB of response text (budget for 262,144 bins) before parsing
+                    const int maxbytes = 8 * 1024 * 1024;
+                    if (myWebResponse.ContentLength > maxbytes)
+                        throw (new FormatException("Format Exception: Response too large."));
+                    MemoryStream received = new MemoryStream();
+                    byte[] buffer = new byte[81920];
+                    int read;
+                    while ((read = ReceiveStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (received.Length + read > maxbytes)
+                            throw (new FormatException("Format Exception: Response too large."));
+                        received.Write(buffer, 0, read);
+                    }
+                    if ((myWebResponse.ContentLength >= 0) && (received.Length < myWebResponse.ContentLength))
+                        throw (new FormatException("Format Exception: Truncated response."));
+                    string json = encode.GetString(received.ToArray());
                     if (!json.StartsWith("["))
                         throw (new FormatException("Format Exception: Not a JSON file."));
                     // parse the JSON export completely: [ {header}, [bin, bin, ...] ]
