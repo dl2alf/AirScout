@@ -30,6 +30,8 @@ namespace LibADSB
         public DateTime LastPosTimestamp = DateTime.MinValue;
         public bool NICSupplementA = false;
         public int NumPos = 0;
+        // receipt time of the last message of this aircraft (used for expiry)
+        public DateTime LastSeen = DateTime.UtcNow;
         // revision of the position, incremented with every accepted position
         public long PosRevision = 0;
         // revision of the position which was last emitted successfully
@@ -135,13 +137,15 @@ namespace LibADSB
                 info.ICAO24 = icao24;
                 adsbinfos.Add(icao24, info);
             }
+            // keep receipt time for expiry
+            info.LastSeen = DateTime.UtcNow;
             // add call sign
             info.Call = ident.getIdentity();
             Log("DecodeIdentificationMsg", "[" + info.ICAO24 + "] IdentificationMsg received", msg.RawMessage, info);
             return "[" + info.ICAO24 + "] IdentificationMsg: Call=" + info.Call;
         }
 
-        private string DecodeAirbornePositionMsg(ModeSReply msg, DateTime timestamp, bool usegeometricaltonly)
+        private string DecodeAirbornePositionMsg(ModeSReply msg, DateTime timestamp)
         {
             // Airborne position message --> we need subsequent messages to decode
             AirbornePositionMsg pos = (AirbornePositionMsg)msg;
@@ -160,6 +164,8 @@ namespace LibADSB
                 info.ICAO24 = icao24;
                 adsbinfos.Add(icao24, info);
             }
+            // keep receipt time for expiry
+            info.LastSeen = DateTime.UtcNow;
 
             // adsbinfo found --> update information and calculate position
             // contains valid position?
@@ -317,6 +323,8 @@ namespace LibADSB
                 info.ICAO24 = icao24;
                 adsbinfos.Add(icao24, info);
             }
+            // keep receipt time for expiry
+            info.LastSeen = DateTime.UtcNow;
             // add information
             // airspeed and (magnetic) heading must not replace the ground speed and true ground track
             // used for position prediction --> only ground velocity messages update Speed and Heading
@@ -347,6 +355,8 @@ namespace LibADSB
                 info.ICAO24 = icao24;
                 adsbinfos.Add(icao24, info);
             }
+            // keep receipt time for expiry
+            info.LastSeen = DateTime.UtcNow;
             // add information
             if (velocity.HasValidVelocity)
                 info.Speed = velocity.Velocity;
@@ -361,7 +371,7 @@ namespace LibADSB
             return "[" + info.ICAO24 + "] VelocityOverGroundMsg: Speed=" + info.Speed.ToString() + ", Heading= " + info.Heading.ToString() + ", GeoMinusBaro=" + info.GeoMinusBaro.ToString(); ;
         }
 
-        public string DecodeMessage(string raw_msg, DateTime timestamp, bool usegeometricaltonly)
+        public string DecodeMessage(string raw_msg, DateTime timestamp)
         {
             // decode an ADS-B message and add information to list
             // cut off first and last character
@@ -389,7 +399,7 @@ namespace LibADSB
                     else if (msg.GetType() == typeof(AirbornePositionMsg))
                     {
                         // Airborne position message
-                        return DecodeAirbornePositionMsg(msg, timestamp, usegeometricaltonly);
+                        return DecodeAirbornePositionMsg(msg, timestamp);
                     }
                     else if (msg.GetType() == typeof(VelocityOverGroundMsg))
                     {
@@ -434,6 +444,22 @@ namespace LibADSB
             }
 
             ArrayList list = new ArrayList();
+            lock (adsbinfos)
+            {
+            // expire inactive aircraft (including incomplete aircraft and pending CPR messages)
+            // using the elapsed receipt time and the TTL [min]
+            DateTime now = DateTime.UtcNow;
+            List<string> expired = new List<string>();
+            foreach (KeyValuePair<string, ADSBInfo> info in adsbinfos)
+            {
+                // no negative ages on wall clock rollback
+                if (info.Value.LastSeen > now)
+                    info.Value.LastSeen = now;
+                if ((now - info.Value.LastSeen).TotalMinutes > ttl)
+                    expired.Add(info.Key);
+            }
+            foreach (string key in expired)
+                adsbinfos.Remove(key);
             // return a list of ADSBInfos
             foreach (KeyValuePair<string, ADSBInfo> info in adsbinfos)
             {
@@ -461,6 +487,7 @@ namespace LibADSB
                         info.Value.SentPosRevision = info.Value.PosRevision;
                     }
                 }
+            }
             }
             return list;
         }

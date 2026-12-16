@@ -465,7 +465,7 @@ namespace AirScout.PlaneFeeds.Plugin.RTL1090
                                 info = "[" + this.GetType().Name + "]: " + msg.RawMessage + "-- > ";
                                 Console.Write(info);
                                 line = info;
-                                info = Decoder.DecodeMessage(msg.RawMessage, msg.TimeStamp, Settings.UseGeometricAltOnly);
+                                info = Decoder.DecodeMessage(msg.RawMessage, msg.TimeStamp);
                                 line = line + info + "\n";
                             }
                             catch (Exception ex)
