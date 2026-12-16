@@ -5,6 +5,9 @@ using ZstdNet;
 
 public static class BinCraftParser
 {
+    // size of one packed struct binCraft record (no TRACKS_UUID build)
+    private const int RECORD_SIZE = 112;
+
     public static Dictionary<string, object> Parse(byte[] data, bool zstdCompressed = false)
     {
         if (zstdCompressed)
@@ -18,13 +21,30 @@ public static class BinCraftParser
 
         var result = new Dictionary<string, object>();
 
+        // the header occupies one complete record slot, the version is at offset 40
+        if ((data == null) || (data.Length < 44))
+            throw new InvalidDataException("binCraft: incomplete header");
+
         uint nowLow = BinaryUtils.ReadUInt32LE(data, 0);
         uint nowHigh = BinaryUtils.ReadUInt32LE(data, 4);
         int stride = (int)BinaryUtils.ReadUInt32LE(data, 8);
         uint globalAcCount = BinaryUtils.ReadUInt32LE(data, 12);
         uint globeIndex = BinaryUtils.ReadUInt32LE(data, 16);
+        uint version = BinaryUtils.ReadUInt32LE(data, 40);
+
+        // only the packed 112-byte (non-TRACKS_UUID) layout is supported
+        // header version 20240218 (recorded) or 20250403 (readsb aircraft.h)
+        if (stride <= 0)
+            throw new InvalidDataException("binCraft: invalid record size " + stride);
+        if ((stride != RECORD_SIZE) || ((version != 20240218) && (version != 20250403)))
+            throw new InvalidDataException("binCraft: unsupported version " + version + " with record size " + stride);
+        if (data.Length < stride)
+            throw new InvalidDataException("binCraft: incomplete header");
 
         result["now"] = nowLow / 1000.0 + nowHigh * 4294967.296;
+        // checked integral epoch milliseconds
+        result["now_ms"] = checked((long)(((ulong)nowHigh << 32) | nowLow));
+        result["version"] = version;
         result["stride"] = stride;
         result["global_ac_count_withpos"] = globalAcCount;
         result["globeIndex"] = globeIndex;
@@ -47,14 +67,30 @@ public static class BinCraftParser
             ac["versionType"] = BinaryUtils.ReadUInt16LE(data, offset + 4);  // if present
             ac["flags"] = BinaryUtils.ReadUInt16LE(data, offset + 6);        // if present
 
+            // validity flags of the packed struct binCraft (readsb aircraft.h)
+            byte validByte0 = BinaryUtils.ReadByte(data, offset + 73);
+            byte validByte1 = BinaryUtils.ReadByte(data, offset + 74);
+            bool baroAltValid = ((validByte0 >> 4) & 1) != 0;
+            bool geomAltValid = ((validByte0 >> 5) & 1) != 0;
+            bool positionValid = ((validByte0 >> 6) & 1) != 0;
+            bool gsValid = ((validByte0 >> 7) & 1) != 0;
+            bool trackValid = ((validByte1 >> 3) & 1) != 0;
+
+            ac["position_valid"] = positionValid;
             ac["lon"] = BinaryUtils.ReadInt32LE(data, offset + 8) / 1e6;
             ac["lat"] = BinaryUtils.ReadInt32LE(data, offset + 12) / 1e6;
-            ac["alt_baro"] = BinaryUtils.ReadInt16LE(data, offset + 20) * 25;
-            ac["alt_geom"] = BinaryUtils.ReadInt16LE(data, offset + 22) * 25;
+            ac["alt_baro"] = baroAltValid ? BinaryUtils.ReadInt16LE(data, offset + 20) * 25 : (int?)null;
+            ac["alt_geom"] = geomAltValid ? BinaryUtils.ReadInt16LE(data, offset + 22) * 25 : (int?)null;
 
-            ac["track"] = BinaryUtils.ReadInt16LE(data, offset + 24) / 90.0;
-            ac["gs"] = BinaryUtils.ReadInt16LE(data, offset + 26) / 10.0;
-            ac["seen_pos"] = BinaryUtils.ReadUInt16LE(data, offset + 54) / 10.0;
+            // ground speed at offset 34, track at offset 40 (offsets 24/26 are navigation fields)
+            ac["gs"] = gsValid ? BinaryUtils.ReadInt16LE(data, offset + 34) / 10.0 : (double?)null;
+            ac["track"] = trackValid ? BinaryUtils.ReadInt16LE(data, offset + 40) / 90.0 : (double?)null;
+
+            // air/ground status: low nibble of offset 68, 1 = ground
+            ac["ground"] = (BinaryUtils.ReadByte(data, offset + 68) & 0x0F) == 1;
+
+            // signed position age in 1/10 s at offset 108
+            ac["seen_pos"] = BinaryUtils.ReadInt32LE(data, offset + 108) / 10.0;
 
             aircraftList.Add(ac);
         }

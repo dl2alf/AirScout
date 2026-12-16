@@ -524,7 +524,7 @@ namespace AirScout.PlaneFeeds.Plugin.BinCraft
                 if (AircraftList["now"] != null)
                 {
                     filetime = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                    filetime = filetime.AddMilliseconds((long)((double)AircraftList["now"] * 1000));
+                    filetime = filetime.AddMilliseconds((long)AircraftList["now_ms"]);
                 }
 
                 Console.WriteLine("Current filetime: " + filetime.ToString());
@@ -538,22 +538,27 @@ namespace AirScout.PlaneFeeds.Plugin.BinCraft
                         PlaneFeedPluginPlaneInfo plane = new PlaneFeedPluginPlaneInfo();
                         // get hex first
                         plane.Hex = ((string)ac["hex"]).Trim().Replace("\"", "").ToUpper();
+                        // skip records without a valid position
+                        if (!(bool)ac["position_valid"])
+                            continue;
                         // get position
                         plane.Lat = (double)ac["lat"];
                         plane.Lon = (double)ac["lon"];
-                        try
-                        {
-                            plane.Alt = System.Convert.ToInt32(ac["alt_baro"]);
-                        }
-                        catch (Exception ex)
-                        {
-                            plane.Alt = 0;
-                        }
-                        // get track
-                        plane.Track = (double)ac["track"];
+                        // get altitude: barometric if valid, otherwise geometric, otherwise unknown
+                        if (ac["alt_baro"] != null)
+                            plane.Alt = (int)ac["alt_baro"];
+                        else if (ac["alt_geom"] != null)
+                            plane.Alt = (int)ac["alt_geom"];
+                        else
+                            plane.Alt = int.MinValue;
+                        // get track, unavailable if not valid
+                        plane.Track = (ac["track"] != null) ? (double)ac["track"] : double.NaN;
 
-                        // get speed
-                        plane.Speed = (double)ac["gs"];
+                        // get speed, unavailable if not valid
+                        plane.Speed = (ac["gs"] != null) ? (double)ac["gs"] : double.NaN;
+
+                        // get ground flag
+                        plane.Ground = (bool)ac["ground"];
 
                         // get position timestamp
                         plane.Time = filetime.AddSeconds(-(double)ac["seen_pos"]);

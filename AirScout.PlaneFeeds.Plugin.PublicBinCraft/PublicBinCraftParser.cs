@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using ZstdNet;
 
 namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
@@ -61,6 +62,9 @@ namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
 
     public static class PublicBinCraftParser
     {
+        // size of one packed struct binCraft record (no TRACKS_UUID build)
+        private const int RECORD_SIZE = 112;
+
         // byte offsets into each 112-byte struct binCraft record (no TRACKS_UUID build)
         private const int OFF_HEX = 0;
         private const int OFF_SEEN = 4;
@@ -132,6 +136,14 @@ namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
             int stride = (int)header.ElementSize;
             if (stride <= 0)
                 return result;
+
+            // only the packed 112-byte (non-TRACKS_UUID) layout is supported:
+            // header version 20240218 (recorded) or 20250403 (readsb aircraft.h)
+            if ((stride != RECORD_SIZE) || ((header.BinCraftVersion != 20240218) && (header.BinCraftVersion != 20250403)))
+                throw new InvalidDataException("binCraft: unsupported version " + header.BinCraftVersion + " with record size " + stride);
+            // require a complete header slot
+            if (data.Length < stride)
+                throw new InvalidDataException("binCraft: incomplete header");
 
             // record 0 is the header slot - aircraft data starts at record 1
             for (int offset = stride; offset + stride <= data.Length; offset += stride)
