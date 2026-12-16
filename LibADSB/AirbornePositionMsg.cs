@@ -292,7 +292,7 @@ namespace LibADSB
 	     * @param Rlat Even or odd Rlat value (CPR internal)
 	     * @return the number of even longitude zones at a latitude
 	     */
-	    private double NL(double Rlat) 
+	    internal double NL(double Rlat) 
         {
 		    if (Rlat == 0) return 59;
 		    else if (Math.Abs(Rlat) == 87) return 2;

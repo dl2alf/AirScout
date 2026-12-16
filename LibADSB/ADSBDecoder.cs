@@ -177,131 +177,161 @@ namespace LibADSB
             }
             info.ICAO24 = icao24;
             info.NICSupplementA = pos.NICSupplementA;
-            // position calculated before and not too old
-            if (!double.IsNaN(info.Lat) && !double.IsNaN(info.Lon))
-            {
-                try
-                {
-                    // use local CPR
-                    double[] localpos = pos.getLocalPosition(info.Lat, info.Lon);
-                    // we have a pos --> store in info and update timestamp
-                    info.Lat = localpos[0];
-                    info.Lon = localpos[1];
-                    if (pos.HasValidAltitude)
-                    {
-                        // store barometric and geometric height in separate slots
-                        if (pos.IsBarometricAltitude)
-                            info.BaroAlt = pos.Altitude;
-                        else
-                            info.GeoAlt = pos.Altitude;
-                    }
-                    info.Timestamp = timestamp;
-                    info.PosRevision++;
-                    info.NumPos++;
-                    Log("DecodeAirbornePositionMsg", "Get local position, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
-                    return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " + info.Timestamp.ToString("HH:mm:ss.fff");
-                }
-                catch (Exception ex)
-                {
-                    Log("DecodeAirbornePositionMsg", "Get local position, Exception[" + ex.Message + "]", msg.RawMessage, info);
-                    info.LastPosTimestamp = DateTime.MinValue;
-                    info.NumPos = 0;
-                }
-            }
-            Log("DecodeAirbornePositionMsg", "Valid position not calculated so far or outdated.", msg.RawMessage, info);
-            info.LastPosTimestamp = DateTime.MinValue;
-            info.NumPos = 0;
-
-            // no position calculated before    
+            // store the latest valid position message for each parity, using the observation time of the message
+            // an older message cannot replace a newer one of the same parity
             if (pos.IsOddFormat)
             {
-                try
+                if ((info.LastOddAirborne == null) || (timestamp >= info.LastOddTimestamp))
                 {
-                    // odd message
                     info.LastOddAirborne = pos;
-                    info.LastOddTimestamp = DateTime.UtcNow;
-                    // check if even message was received before and not older than 10secs--> calculate global CPR
-                    if ((info.LastEvenAirborne != null) && ((info.LastOddTimestamp - info.LastEvenTimestamp).TotalSeconds <= 10))
-                    {
-                        try
-                        {
-                            double[] globalpos = pos.getGlobalPosition(info.LastEvenAirborne);
-                            // we have a position --> store in info and update timestamp
-                            info.Lat = globalpos[0];
-                            info.Lon = globalpos[1];
-                            if (pos.HasValidAltitude)
-                            {
-                                // store barometric and geometric height in separate slots
-                                if (pos.IsBarometricAltitude)
-                                    info.BaroAlt = pos.Altitude;
-                                else
-                                    info.GeoAlt = pos.Altitude;
-                            }
-                            info.LastPosTimestamp = timestamp;
-                            // timestamp the report with the observation time of the accepted position
-                            info.Timestamp = timestamp;
-                            info.PosRevision++;
-                            info.NumPos++;
-                            Log("DecodeAirbornePositionMsg", "Get global position from odd message, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
-                            return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " + info.Timestamp.ToString("HH:mm:ss.fff");
-                        }
-                        catch (Exception ex)
-                        {
-                            Log("DecodeAirbornePositionMsg", "Get global position from odd message, Exception[" + ex.Message + "]", msg.RawMessage, info);
-                            info.LastPosTimestamp = DateTime.MinValue;
-                            info.NumPos = 0;
-                            return "[" + info.ICAO24 + "] AirbornePositionMsg: Error while decoding position";
-                        }
-                    }
- 
-                    Log("DecodeAirbornePositionMsg", "Get global position from odd message, no decoding possible yet" , msg.RawMessage, info);
-                    return "[" + info.ICAO24 + "] AirbornePositionMsg: No decoding possible yet";
-                }
-                catch (Exception ex)
-                {
-                }
-            }
-            // even message
-            info.LastEvenAirborne = pos;
-            info.LastEvenTimestamp = DateTime.UtcNow;
-            // check if odd message was received before and not older than 10secs --> calculate global CPR
-            if ((info.LastOddAirborne != null) && ((info.LastEvenTimestamp - info.LastOddTimestamp).TotalSeconds <= 10))
-            {
-                try
-                {
-                    double[] globalpos = pos.getGlobalPosition(info.LastOddAirborne);
-                    // we have a position --> store in info and update timestamp
-                    info.Lat = globalpos[0];
-                    info.Lon = globalpos[1];
-                    if (pos.HasValidAltitude)
-                    {
-                        // store barometric and geometric height in separate slots
-                        if (pos.IsBarometricAltitude)
-                            info.BaroAlt = pos.Altitude;
-                        else
-                            info.GeoAlt = pos.Altitude;
-                    }
-                    info.LastPosTimestamp = timestamp;
-                    // timestamp the report with the observation time of the accepted position
-                    info.Timestamp = timestamp;
-                    info.PosRevision++;
-                    info.NumPos++;
-                    Log("DecodeAirbornePositionMsg", "Get global position from even message, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
-                    return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " +info.Timestamp.ToString("HH:mm:ss.fff");
-                }
-                catch (Exception ex)
-                {
-                    Log("DecodeAirbornePositionMsg", "Get global position from even message, Exception[" + ex.Message + "]", msg.RawMessage, info);
-                    info.LastPosTimestamp = DateTime.MinValue;
-                    info.NumPos = 0;
-                    return "[" + info.ICAO24 + "] AirbornePositionMsg: Error while decoding position";
+                    info.LastOddTimestamp = timestamp;
                 }
             }
             else
             {
-                Log("DecodeAirbornePositionMsg", "Get global position from even message, no decoding possible yet", msg.RawMessage, info);
-                return "[" + info.ICAO24 + "] AirbornePositionMsg:No decoding possible yet";
+                if ((info.LastEvenAirborne == null) || (timestamp >= info.LastEvenTimestamp))
+                {
+                    info.LastEvenAirborne = pos;
+                    info.LastEvenTimestamp = timestamp;
+                }
             }
+
+            // prefer an admissible global pair: both parities, not more than 10s apart (inclusive, full precision)
+            if ((info.LastEvenAirborne != null) && (info.LastOddAirborne != null) &&
+                ((info.LastEvenTimestamp - info.LastOddTimestamp).Duration() <= new TimeSpan(0, 0, 10)))
+            {
+                // the newer message determines format and altitude, even message is preferred on equal timestamps
+                bool oddisnewer = info.LastOddTimestamp > info.LastEvenTimestamp;
+                AirbornePositionMsg newer = oddisnewer ? info.LastOddAirborne : info.LastEvenAirborne;
+                AirbornePositionMsg older = oddisnewer ? info.LastEvenAirborne : info.LastOddAirborne;
+                DateTime newertime = oddisnewer ? info.LastOddTimestamp : info.LastEvenTimestamp;
+                // an older arrival cannot rewind the accepted position
+                if ((info.LastPosTimestamp == DateTime.MinValue) || (newertime > info.LastPosTimestamp))
+                {
+                    try
+                    {
+                        double[] globalpos = newer.getGlobalPosition(older);
+                        // we have a position --> store in info and update timestamp
+                        AcceptPosition(info, globalpos, newer, newertime);
+                        Log("DecodeAirbornePositionMsg", "Get global position, AirbornePositionMsg[TC" + newer.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
+                        return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + newer.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " + info.Timestamp.ToString("HH:mm:ss.fff");
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("DecodeAirbornePositionMsg", "Get global position, Exception[" + ex.Message + "]", msg.RawMessage, info);
+                        info.NumPos = 0;
+                    }
+                }
+                else
+                {
+                    Log("DecodeAirbornePositionMsg", "Global position is not newer than the accepted position.", msg.RawMessage, info);
+                    return "[" + info.ICAO24 + "] AirbornePositionMsg: Position is not newer than the accepted position";
+                }
+            }
+
+            // local CPR fallback relative to the last accepted position
+            // only if the reference is not older than 10s and the reference cell is unambiguous for the possible motion
+            if (!double.IsNaN(info.Lat) && !double.IsNaN(info.Lon) && (info.LastPosTimestamp != DateTime.MinValue))
+            {
+                double age = (timestamp - info.LastPosTimestamp).TotalSeconds;
+                if ((age >= 0) && (age <= 10))
+                {
+                    try
+                    {
+                        // use local CPR
+                        double[] localpos = pos.getLocalPosition(info.Lat, info.Lon);
+                        if (IsLocalPositionAdmissible(pos, info.Lat, info.Lon, age, localpos))
+                        {
+                            // we have a pos --> store in info and update timestamp
+                            AcceptPosition(info, localpos, pos, timestamp);
+                            Log("DecodeAirbornePositionMsg", "Get local position, AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]", msg.RawMessage, info);
+                            return "[" + info.ICAO24 + "] AirbornePositionMsg[TC" + pos.FormatTypeCode.ToString() + "]: Lat= " + info.Lat.ToString("F8") + ", Lon=" + info.Lon.ToString("F8") + ", Alt= " + info.BaroAlt.ToString() + ", Time= " + info.Timestamp.ToString("HH:mm:ss.fff");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("DecodeAirbornePositionMsg", "Get local position, Exception[" + ex.Message + "]", msg.RawMessage, info);
+                        info.NumPos = 0;
+                    }
+                }
+            }
+
+            // wait for global reacquisition
+            Log("DecodeAirbornePositionMsg", "Valid position not calculated so far or outdated.", msg.RawMessage, info);
+            info.NumPos = 0;
+            return "[" + info.ICAO24 + "] AirbornePositionMsg: No decoding possible yet";
+        }
+
+        private void AcceptPosition(ADSBInfo info, double[] position, AirbornePositionMsg pos, DateTime timestamp)
+        {
+            // stores an accepted position and its observation time
+            // the accepted position is the reference for local decoding, aged on the same clock as the incoming messages
+            info.Lat = position[0];
+            info.Lon = position[1];
+            if (pos.HasValidAltitude)
+            {
+                // store barometric and geometric height in separate slots
+                if (pos.IsBarometricAltitude)
+                    info.BaroAlt = pos.Altitude;
+                else
+                    info.GeoAlt = pos.Altitude;
+            }
+            info.LastPosTimestamp = timestamp;
+            // timestamp the report with the observation time of the accepted position
+            info.Timestamp = timestamp;
+            info.PosRevision++;
+            info.NumPos++;
+        }
+
+        private static double CPRMod(double a, double b)
+        {
+            return ((a % b) + b) % b;
+        }
+
+        private bool IsLocalPositionAdmissible(AirbornePositionMsg pos, double reflat, double reflon, double age, double[] candidate)
+        {
+            // local CPR decoding is only unambiguous if the possible motion since the reference position
+            // stays inside half a CPR cell and inside one NL band
+            // possible motion: 6000kts (rounded up maximum encoded ground speed sqrt(2) * (1023 - 1) * 4kts)
+            if ((age < 0) || (age > 10))
+                return false;
+            double cap_km = 6000.0 * 1.852 * age / 3600.0;
+            double delta = cap_km / 6371.0;
+            double delta_deg = delta / Math.PI * 180.0;
+            bool odd = pos.IsOddFormat;
+            double Dlat = odd ? 360.0 / 59.0 : 360.0 / 60.0;
+            // one CPR quantum for each fix (reference and candidate)
+            double qlat = Dlat / 131072.0;
+            double lathw = delta_deg + 2 * qlat;
+            // envelope must not touch a pole
+            if (Math.Abs(reflat) + lathw >= 90)
+                return false;
+            double sinratio = Math.Sin(delta) / Math.Cos(reflat / 180.0 * Math.PI);
+            if (sinratio >= 1)
+                return false;
+            double lo = reflat - lathw;
+            double hi = reflat + lathw;
+            // expanded latitude interval must fit inside a single NL band
+            double nl = pos.NL(lo);
+            if (pos.NL(hi) != nl)
+                return false;
+            if ((lo < 0) && (hi > 0) && (pos.NL(0) != nl))
+                return false;
+            double Dlon = 360.0 / Math.Max(1.0, nl - (odd ? 1.0 : 0.0));
+            double qlon = Dlon / 131072.0;
+            double lonhw = Math.Asin(sinratio) / Math.PI * 180.0 + 2 * qlon;
+            // both half widths strictly below half the cell widths
+            if (!(lathw < Dlat / 2) || !(lonhw < Dlon / 2))
+                return false;
+            // candidate must lie within the displacement cap including quantization tolerance
+            double dlat = (candidate[0] - reflat) / 180.0 * Math.PI;
+            double dlon = (CPRMod(candidate[1] - reflon + 180.0, 360.0) - 180.0) / 180.0 * Math.PI;
+            double a = Math.Sin(dlat / 2) * Math.Sin(dlat / 2) + Math.Cos(reflat / 180.0 * Math.PI) * Math.Cos(candidate[0] / 180.0 * Math.PI) * Math.Sin(dlon / 2) * Math.Sin(dlon / 2);
+            double dist_km = 6371.0 * 2 * Math.Atan2(Math.Sqrt(Math.Min(1.0, a)), Math.Sqrt(Math.Max(0.0, 1 - a)));
+            double tol_km = 2 * Math.Sqrt(qlat * qlat + Math.Pow(qlon * Math.Cos(reflat / 180.0 * Math.PI), 2)) / 180.0 * Math.PI * 6371.0;
+            if (dist_km > cap_km + tol_km)
+                return false;
+            return true;
         }
 
         private string DecodeAirspeedHeadingMsg(ModeSReply msg, DateTime timestamp)
