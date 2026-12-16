@@ -2601,7 +2601,7 @@ namespace AirScout.Aircrafts
                                 // plane is high enough
                                 plane.Potential = 100;
                             }
-                            else if ((imin.Min_H <= maxalt) && (plane.AltDiff > maxdelta))
+                            else if ((imin.Min_H <= maxalt) && (plane.AltDiff > -maxdelta))
                             {
                                 // plane is not high enough yet but might be in the future
                                 plane.Potential = 50;
