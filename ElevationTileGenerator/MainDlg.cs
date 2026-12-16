@@ -225,7 +225,6 @@ namespace ElevationTileGenerator
                 fs.Read(ms.GetBuffer(), 0, (int)fs.Length);
                 using (BinaryReader br = new BinaryReader(ms))
                 {
-                    bool all_void = true;
                     ElevationTileDesignator tile;
                     char x = (lonbase % 2 == 0) ? 'A' : 'M';
                     for (int i = 0; i < 12; i++)
@@ -238,6 +237,8 @@ namespace ElevationTileGenerator
                             string filename = tilebase + x + y + ".loc";
                             if (!File.Exists(Path.Combine(dir, filename)))
                             {
+                                // reset void detection per tile (as in the GLOBE branch)
+                                bool all_void = true;
                                 tile = new ElevationTileDesignator();
                                 tile.TileIndex = tilebase + x + y;
                                 tile.Rows = rows / 24;
