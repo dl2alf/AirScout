@@ -405,6 +405,14 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             string json = "";
             // calculate url and get json
             String url = VC.ReplaceAllVars(Settings.URL);
+            // request the configured coverage box from the exact stock endpoint only
+            if (url == "https://opensky-network.org/api/states/all")
+            {
+                url = url + "?lamin=" + args.MinLat.ToString(CultureInfo.InvariantCulture) +
+                    "&lomin=" + args.MinLon.ToString(CultureInfo.InvariantCulture) +
+                    "&lamax=" + args.MaxLat.ToString(CultureInfo.InvariantCulture) +
+                    "&lomax=" + args.MaxLon.ToString(CultureInfo.InvariantCulture);
+            }
             Console.WriteLine("[" + this.GetType().Name + "]: Creating web request: " + url);
             DateTime downloadstart = DateTime.UtcNow;
             if (!String.IsNullOrEmpty(Settings.OAuthClientID) && !String.IsNullOrEmpty(Settings.OAuthSecret))
@@ -414,7 +422,7 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                     var token = GetAccessToken();
                     Console.WriteLine("Received access token: " + token);
                     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                    var response = client.GetAsync(Settings.URL).Result;
+                    var response = client.GetAsync(url).Result;
                     response.EnsureSuccessStatusCode();
 
                     json = response.Content.ReadAsStringAsync().Result;
@@ -424,7 +432,7 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             {
                 using (var client = new WebClient())
                 {
-                    json = client.DownloadString(Settings.URL);
+                    json = client.DownloadString(url);
                 }
             }
 
@@ -711,49 +719,41 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             // check for var separotors first
             if (s.Contains(VarSeparator))
             {
-                // OK, string is containing vars --> crack the string first and replace vars
-                try
+                // expand only supported %NAME% tokens and copy every other character verbatim
+                // percent escapes (%HH) are copied as indivisible sequences and are never decoded or re-encoded
+                StringBuilder sb = new StringBuilder();
+                int i = 0;
+                while (i < s.Length)
                 {
-                    string[] a = s.Split(VarSeparator);
-                    // as we are always using a pair of separators the length of a[] must be odd
-                    if (a.Length % 2 == 0)
-                        throw new ArgumentException("Number of separators is not an even number.");
-                    // create new string and replace all vars (on odd indices)
-                    s = "";
-                    for (int i = 0; i < a.Length; i++)
+                    if (s[i] == VarSeparator)
                     {
-                        if (i % 2 == 0)
+                        // try a supported var identifier first
+                        int end = s.IndexOf(VarSeparator, i + 1);
+                        object o;
+                        if ((end > i + 1) && this.TryGetValue(s.Substring(i + 1, end - i - 1).ToUpper(), out o))
                         {
-                            // cannot be not a var on that position
-                            s = s + a[i];
-                        }
-                        else
-                        {
-                            // var identifier: upper the string and try to convert
-                            a[i] = a[i].ToUpper();
-                            object o;
-                            if (this.TryGetValue(a[i], out o))
-                            {
-                                // convert floating points with invariant culture info
-                                if (o.GetType() == typeof(double))
-                                    s = s + ((double)o).ToString(CultureInfo.InvariantCulture);
-                                else if (o.GetType() == typeof(float))
-                                    s = s + ((float)o).ToString(CultureInfo.InvariantCulture);
-                                else
-                                    s = s + o.ToString();
-                            }
+                            // convert floating points with invariant culture info
+                            if (o.GetType() == typeof(double))
+                                sb.Append(((double)o).ToString(CultureInfo.InvariantCulture));
+                            else if (o.GetType() == typeof(float))
+                                sb.Append(((float)o).ToString(CultureInfo.InvariantCulture));
                             else
-                            {
-                                throw new ArgumentException("Var identifier not found: " + a[i]);
-                            }
+                                sb.Append(o.ToString());
+                            i = end + 1;
+                            continue;
+                        }
+                        // keep a percent escape as one unit
+                        if ((i + 2 < s.Length) && Uri.IsHexDigit(s[i + 1]) && Uri.IsHexDigit(s[i + 2]))
+                        {
+                            sb.Append(s, i, 3);
+                            i += 3;
+                            continue;
                         }
                     }
+                    sb.Append(s[i]);
+                    i++;
                 }
-                catch (Exception ex)
-                {
-                    // throw an excecption 
-                    throw new ArgumentException("Error while parsing string for variables [" + ex.Message + "]: " + s);
-                }
+                s = sb.ToString();
             }
             return s;
         }
