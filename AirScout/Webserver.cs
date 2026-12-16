@@ -844,6 +844,7 @@ namespace AirScout
             string dxlatstr = "";
             string dxlonstr = "";
             string dxlocstr = "";
+            string bandstr = "";
 
             double mylat = double.NaN;
             double mylon = double.NaN;
@@ -871,6 +872,7 @@ namespace AirScout
                     dxlatstr = pars.Get("DXLAT");
                     dxlonstr = pars.Get("DXLON");
                     dxlocstr = pars.Get("DXLOC");
+                    bandstr = pars.Get("BAND");
                 }
             }
             catch (Exception ex)
@@ -895,6 +897,13 @@ namespace AirScout
                 return "Error: " + dxlonstr + " is not a valid longitude!";
             if (!String.IsNullOrEmpty(dxlocstr) && !MaidenheadLocator.Check(dxlocstr))
                 return "Error: " + dxlocstr + " is not a valid Maidenhead locator!";
+            // set band to currently selected if empty
+            if (string.IsNullOrEmpty(bandstr))
+                band = Properties.Settings.Default.Band;
+            else
+                band = Bands.ParseStringValue(bandstr);
+            if ((band == BAND.BNONE) || (band == BAND.BALL))
+                return "Error: " + bandstr + " is not a valid band value!";
 
             // try to use database, if lat/lon not given
             if (double.IsNaN(mylat) || double.IsNaN(mylon))
