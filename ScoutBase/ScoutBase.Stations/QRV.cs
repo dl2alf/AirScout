@@ -81,12 +81,43 @@ namespace ScoutBase.Stations
         public QRVDesignator(string call, string loc, BAND band, double antennaheight, double antennagain, double power, DateTime lastupdated) : this()
         {
             Call = call.ToUpper().Trim();
-            Loc = loc.ToUpper().Trim().Substring(0, 6);
+            // validate the full ASCII Maidenhead locator before truncating it to six characters
+            // a valid coarse (2/4 character) locator is kept as is and never matches a stored six character key
+            string l = loc.Trim().ToUpperInvariant();
+            if ((l.Length < 6) && IsValidLoc(l))
+                Loc = l;
+            else if (IsValidLoc(l))
+                Loc = l.Substring(0, 6);
+            else
+                throw new ArgumentException("This is not a valid Maidenhead Locator: " + loc);
             Band = band;
             AntennaHeight = antennaheight;
             AntennaGain = antennagain;
             Power = power;
             LastUpdated = lastupdated;
+        }
+
+        /// <summary>
+        /// Checks for a valid ASCII Maidenhead locator of any supported precision.
+        /// </summary>
+        public static bool IsValidLoc(string loc)
+        {
+            if (String.IsNullOrEmpty(loc))
+                return false;
+            foreach (char c in loc)
+            {
+                if (c > 127)
+                    return false;
+            }
+            return MaidenheadLocator.Check(loc);
+        }
+
+        /// <summary>
+        /// True if this designator holds a valid coarse (2/4 character) locator which cannot select a stored row.
+        /// </summary>
+        public bool IsCoarse()
+        {
+            return !String.IsNullOrEmpty(Loc) && (Loc.Length < 6);
         }
 
     }
