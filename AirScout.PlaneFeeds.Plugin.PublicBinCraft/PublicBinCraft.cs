@@ -303,10 +303,10 @@ namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
 
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var stream = resp.GetResponseStream())
-                using (var ms = new MemoryStream())
                 {
-                    stream.CopyTo(ms);
-                    data = ms.ToArray();
+                    // bound the response before parsing: 16 MiB compressed or 32 MiB raw
+                    data = PublicBinCraftParser.ReadBounded(stream, resp.ContentLength,
+                        Settings.Compressed ? PublicBinCraftParser.MAX_COMPRESSED_BYTES : PublicBinCraftParser.MAX_RAW_BYTES);
                     LogMsg(args, "HTTP " + (int)resp.StatusCode + ", " + data.Length + " bytes, content-type=" + resp.ContentType);
                 }
             }
@@ -341,6 +341,21 @@ namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
                         continue;
                     }
 
+                    // position age must be a finite, nonnegative elapsed time
+                    // a negative age or a failed subtraction drops only this record
+                    double age = ac.SeenPos ?? ac.Seen ?? 0;
+                    if (double.IsNaN(age) || double.IsInfinity(age) || (age < 0))
+                        continue;
+                    DateTime time;
+                    try
+                    {
+                        time = header.Now.AddSeconds(-age);
+                    }
+                    catch (ArgumentOutOfRangeException)
+                    {
+                        continue;
+                    }
+
                     var plane = new PlaneFeedPluginPlaneInfo
                     {
                         Hex = ac.Hex,
@@ -354,7 +369,7 @@ namespace AirScout.PlaneFeeds.Plugin.PublicBinCraft
                         Type = ac.TypeCode ?? "",
                         VSpeed = ac.BaroRate.HasValue ? (int)ac.BaroRate.Value : 0,
                         Ground = ac.AirGround == AirGround.Ground,
-                        Time = header.Now.AddSeconds(-(ac.SeenPos ?? ac.Seen ?? 0)),
+                        Time = time,
                     };
 
                     planes.Add(plane);

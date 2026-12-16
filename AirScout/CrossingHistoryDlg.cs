@@ -29,14 +29,17 @@ namespace AirScout
         List<PlaneInfo> NearestPositions = new List<PlaneInfo>();
 
         PropagationPathDesignator PPath;
+        // snapshot of the effective propagation path of the live view (same stations, band and settings), if available
+        PropagationPathDesignator LivePath = null;
 
         const int TOOLTIP_XOFFSET =3;
         const int TOOLTIP_YOFFSET = 3;
 
         List<PlaneInfo> Crossings = new List<PlaneInfo>();
 
-        public CrossingHistoryDlg(DateTime from, DateTime to, int stepwidth, ref List<PlaneInfo> alllpositions)
+        public CrossingHistoryDlg(DateTime from, DateTime to, int stepwidth, ref List<PlaneInfo> alllpositions, PropagationPathDesignator livepath = null)
         {
+            LivePath = livepath;
             InitializeComponent();
             From = new DateTime(from.Year, from.Month, from.Day, 0, 0, 0, 0, from.Kind);
             DateTime oldest = AircraftPositionData.Database.AircraftPositionOldestEntry();
@@ -56,11 +59,9 @@ namespace AirScout
 
         }
 
-        private void bw_History_DoWork(object sender, DoWorkEventArgs e)
+        private void ResolvePropagationPath()
         {
-            // check that Stepwidth ist positive in any case
-            if (Properties.Settings.Default.Path_History_StepWidth <= 0)
-                Properties.Settings.Default.Path_History_StepWidth = 1;
+            // fallback only: resolve the propagation path if no snapshot of the live path is available
             bw_History.ReportProgress(0, "Calculating Path....");
             LocationDesignator mycall = StationData.Database.LocationFindOrCreate(Properties.Settings.Default.MyCall, MaidenheadLocator.LocFromLatLon(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, false, 3));
             QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycall.Call, mycall.Loc, Properties.Settings.Default.Band);
@@ -125,6 +126,18 @@ namespace AirScout
                 ElevationData.Database.GetDefaultStepWidth(Properties.Settings.Default.ElevationModel),
                 Properties.Settings.Default.ElevationModel,
                 myobstr);
+        }
+
+        private void bw_History_DoWork(object sender, DoWorkEventArgs e)
+        {
+            // check that Stepwidth ist positive in any case
+            if (Properties.Settings.Default.Path_History_StepWidth <= 0)
+                Properties.Settings.Default.Path_History_StepWidth = 1;
+            // use the same effective propagation path as the live view (same position, best case and elevation rules)
+            if (LivePath != null)
+                PPath = LivePath;
+            else
+                ResolvePropagationPath();
             DateTime time = From;
             lock (Crossings)
             {
@@ -137,10 +150,17 @@ namespace AirScout
             // pre-select nearest positions only
             bw_History.ReportProgress(0, "Pre-selecting nearest positions...");
             LatLon.GPoint midpoint = PPath.GetMidPoint();
-            double maxdist = PPath.Distance / 2;
+            // coarse pre-filter only: the configured midpoint radius is applied to the forecast positions at each step (GetNearestPlanes)
+            // use the configured radius (< 0 = unlimited, 0 = half path length) widened by the distance a report can travel during one TTL
+            double maxradius = Properties.Settings.Default.Planes_Filter_Max_Circumcircle;
+            if (maxradius == 0)
+                maxradius = PPath.Distance / 2;
+            // include one TTL before From (pre-roll for the first evaluation step)
+            DateTime preselectfrom = From.AddMinutes(-Properties.Settings.Default.Planes_Position_TTL);
             foreach (PlaneInfo info in AllPositions)
             {
-                if ((info.Time >= From) && (info.Time <= To) && (LatLon.Distance(info.Lat, info.Lon, midpoint.Lat, midpoint.Lon) <= maxdist))
+                double maxdist = maxradius + UnitConverter.kts_kmh(Math.Max(info.Speed, 800)) * Properties.Settings.Default.Planes_Position_TTL / 60.0;
+                if ((info.Time >= preselectfrom) && (info.Time <= To) && ((maxradius < 0) || (LatLon.Distance(info.Lat, info.Lon, midpoint.Lat, midpoint.Lon) <= maxdist)))
                 {
                     lock (NearestPositions)
                     {
@@ -156,36 +176,29 @@ namespace AirScout
             // return if no positions left over
             if (NearestPositions.Count == 0)
                 return;
-            int startindex = 0;
-            // set timeline to first reported position
-            time = NearestPositions[0].Time;
+            // evaluate at From and then every step through To (inclusive)
+            // the plane position cache is kept over all steps, its window advances with the time
+            PlaneInfoCache ac = new PlaneInfoCache();
+            // index of the next report not consumed so far, kept independently of the window contents
+            int nextindex = 0;
+            // pre-roll: reports older than one TTL before From cannot be eligible at the first step
+            DateTime preroll = From.AddMinutes(-Properties.Settings.Default.Planes_Position_TTL);
+            while ((nextindex < NearestPositions.Count) && (NearestPositions[nextindex].Time < preroll))
+                nextindex++;
+            time = From;
             while ((!bw_History.CancellationPending) && (time <= To))
             {
                 if (Crossings.Count % 1000 == 0)
                     bw_History.ReportProgress(0, "Calculating at " + time.ToString("yyyy-MM-dd HH:mm:ss") + ", " + Crossings.Count.ToString() + " crossings so far.");
-                // calculate from timestamp
-                DateTime from = time.AddMinutes(-Properties.Settings.Default.Planes_Position_TTL);
-                // fill plane position cache
-                PlaneInfoCache ac = new PlaneInfoCache();
-                int i = startindex;
-                startindex = -1;
-                while ((!bw_History.CancellationPending) && (i < NearestPositions.Count))
+                // consume all reports at or before the current step
+                // reports older than one TTL before the step are expired by GetAll
+                while ((!bw_History.CancellationPending) && (nextindex < NearestPositions.Count) && (NearestPositions[nextindex].Time <= time))
                 {
-                    // update ap in cache if relevant
-                    if (NearestPositions[i].Time >= from)
+                    lock (ac)
                     {
-                        // store first index as startindex for next iteration
-                        if (startindex == -1)
-                            startindex = i;
-                        lock (ac)
-                        {
-                            ac.InsertOrUpdateIfNewer(NearestPositions[i]);
-                        }
+                        ac.InsertOrUpdateIfNewer(NearestPositions[nextindex]);
                     }
-                    // stop if position is newer than current time
-                    if (NearestPositions[i].Time > time)
-                        break;
-                    i++;
+                    nextindex++;
                 }
                 List<PlaneInfo> allplanes = ac.GetAll(time, Properties.Settings.Default.Planes_Position_TTL);
                 // get nearest planes
@@ -308,32 +321,23 @@ namespace AirScout
             if (Crossings.Count() <= 0)
                 return;
             tsl_Main.Text = "Checking ambiguous crossings...";
+            // partition the crossings into groups separated by gaps strictly greater than the configured gap
+            // mark every member of a group as ambiguous iff its group contains at least two different planes (also the last group)
             int start = 0;
-            Dictionary<string, PlaneInfo> p = new Dictionary<string, PlaneInfo>();
-            for (int i = 1; i < Crossings.Count; i++)
+            for (int i = 1; i <= Crossings.Count; i++)
             {
-//                if ((Crossings[i].Call == "DLH2LJ") && (Crossings[i].Time.Day == 26))
-//                    Console.WriteLine("");
-                Crossings[i].Ambiguous = false;
-                PlaneInfo pl = null;
-                if (!p.TryGetValue(Crossings[i].Hex, out pl))
-                    p.Add(Crossings[i].Hex, Crossings[i]);
-                if (((Crossings[i].Time - Crossings[i - 1].Time).TotalSeconds > (double)Properties.Settings.Default.Analysis_CrossingHistory_AmbigousGap) || (i >= Crossings.Count - 1))
+                if ((i == Crossings.Count) || ((Crossings[i].Time - Crossings[i - 1].Time).TotalSeconds > (double)Properties.Settings.Default.Analysis_CrossingHistory_AmbigousGap))
                 {
-                    // gap detected
-                    if (p.Count > 1)
-                    {
-                        // multiple planes detected --> mark all as ambiguous
-                        for (int j = start; j <= i - 1; j++)
-                            Crossings[j].Ambiguous = true;
-                    }
-                    // reset all and start new crossing
-                    p.Clear();
+                    // gap detected --> check group [start .. i-1]
+                    HashSet<string> hexes = new HashSet<string>();
+                    for (int j = start; j < i; j++)
+                        hexes.Add(Crossings[j].Hex);
+                    for (int j = start; j < i; j++)
+                        Crossings[j].Ambiguous = hexes.Count > 1;
+                    // start new crossing
                     start = i;
                 }
             }
-            // mark last plane as ambiguous in any case
-            Crossings[Crossings.Count - 1].Ambiguous = true;
             CultureInfo uiculture = CultureInfo.CurrentUICulture;
             SaveFileDialog Dlg = new SaveFileDialog();
             Dlg.AddExtension = true;

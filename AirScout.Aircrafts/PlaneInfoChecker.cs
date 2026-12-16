@@ -51,11 +51,13 @@ namespace AirScout.Aircrafts
                 return false;
             string airline = "";
             // Type B callsign?
-            if (char.IsNumber(call[2]))
+            // third character is an ASCII digit --> IATA airline designator (2 characters, may contain a digit)
+            if ((call[2] >= '0') && (call[2] <= '9'))
             {
                 airline = call.Substring(0, 2);
                 if (AircraftData.Database.AirlineFindByIATA(airline) == null)
                     return false;
+                return true;
             }
             // Type C callsign
             if (!Char.IsLetter(call[0]) || !char.IsLetter(call[1]))
@@ -77,7 +79,8 @@ namespace AirScout.Aircrafts
             reg = reg.Replace("\"", String.Empty).ToUpper().Trim();
             if (reg.Length < AircraftData.Database.AircraftRegistrationMinLength + 1)
                 return false;
-            if (!reg.Contains('-') && !reg.StartsWith("N") && !reg.StartsWith("H"))
+            // same shape as PlaneInfoConverter.To_Reg: dashed or undashed N registrations only
+            if (!reg.Contains('-') && !reg.StartsWith("N"))
                 return false;
             return true;
         }
@@ -193,6 +196,17 @@ namespace AirScout.Aircrafts
             if (info.Time == DateTime.MinValue)
                 return false;
             if (info.Time == DateTime.MaxValue)
+                return false;
+            // required measurements must be finite (NaN passes all range comparisons below)
+            if (double.IsNaN(info.Lat) || double.IsInfinity(info.Lat))
+                return false;
+            if (double.IsNaN(info.Lon) || double.IsInfinity(info.Lon))
+                return false;
+            if (double.IsNaN(info.Alt) || double.IsInfinity(info.Alt))
+                return false;
+            if (double.IsNaN(info.Track) || double.IsInfinity(info.Track))
+                return false;
+            if (double.IsNaN(info.Speed) || double.IsInfinity(info.Speed))
                 return false;
             if (info.Lat > 90)
                 return false;

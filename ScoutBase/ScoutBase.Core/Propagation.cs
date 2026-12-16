@@ -144,6 +144,9 @@ namespace ScoutBase.Core
         /// <returns>The radius of the F1 Fresnel Zone in [m].</returns>
         public static double F1Radius(double qrg, double dist1, double dist2)
         {
+            // both legs 0 (e.g. path of length 0): the radius is 0 at a terminal, avoid 0/0
+            if (dist1 + dist2 == 0)
+                return 0;
             return Math.Sqrt(300.0 / qrg * dist1 * dist2 / (dist1 + dist2));
         }
 

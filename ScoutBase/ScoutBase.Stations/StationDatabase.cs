@@ -907,6 +907,7 @@ namespace ScoutBase.Stations
         public QRVDesignator QRVFindOrCreateDefault(string call, string loc, BAND band)
         {
             QRVDesignator qrv = new QRVDesignator(call, loc, band);
+            // a coarse locator alone never selects a stored row, use non-persisted band defaults
             qrv = QRVFind(band, qrv);
             if (qrv == null)
                 qrv = new QRVDesignator(call, loc, band, QRVGetDefaultAntennaHeight(band), QRVGetDefaultAntennaGain(band), QRVGetDefaultPower(band));
@@ -921,6 +922,9 @@ namespace ScoutBase.Stations
 
         public QRVDesignator QRVFind(BAND band, QRVDesignator qrv)
         {
+            // a valid coarse locator gives no exact match
+            if (qrv.IsCoarse())
+                return null;
             if (!String.IsNullOrEmpty(qrv.Loc))
             {
                 lock (db.DBCommand)
@@ -953,6 +957,9 @@ namespace ScoutBase.Stations
 
         public List<QRVDesignator> QRVFind(QRVDesignator qrv)
         {
+            // a valid coarse locator gives no exact match
+            if (qrv.IsCoarse())
+                return null;
             if (!String.IsNullOrEmpty(qrv.Loc))
             {
                 lock (db.DBCommand)

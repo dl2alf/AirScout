@@ -511,46 +511,53 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             if (Settings.Index_Speed < 0)
                 throw new InvalidOperationException("[" + this.GetType().Name + "]: Cannot get planes, Speed index not found/not set!");
             // fill plane info
+            // index 0 holds the real object member key (e.g. a hex code), array rows leave it empty
             foreach (string[] info in PlaneList)
             {
                 PlaneFeedPluginPlaneInfo plane = new PlaneFeedPluginPlaneInfo();
-                if ((Settings.Index_Hex > 0) && (Settings.Index_Hex < info.Length))
+                if ((Settings.Index_Hex >= 0) && (Settings.Index_Hex < info.Length))
                     plane.Hex = To_Hex(info[Settings.Index_Hex]);
                 else
                     plane.Hex = "";
-                if ((Settings.Index_UTC > 0) && (Settings.Index_UTC < info.Length))
-                    plane.Time = To_UTC(info[Settings.Index_UTC]);
+                if ((Settings.Index_UTC >= 0) && (Settings.Index_UTC < info.Length) && !String.IsNullOrEmpty(info[Settings.Index_UTC]))
+                {
+                    // a present but malformed time rejects the record
+                    DateTime utc;
+                    if (!TryParseUTC(info[Settings.Index_UTC], out utc))
+                        continue;
+                    plane.Time = utc;
+                }
                 else
                     plane.Time = DateTime.UtcNow;
-                if ((Settings.Index_Lat > 0) && (Settings.Index_Lat < info.Length))
+                if ((Settings.Index_Lat >= 0) && (Settings.Index_Lat < info.Length))
                     plane.Lat = To_Lat(info[Settings.Index_Lat]);
                 else
                     plane.Lat = double.MinValue;
-                if ((Settings.Index_Lon > 0) && (Settings.Index_Lon < info.Length))
+                if ((Settings.Index_Lon >= 0) && (Settings.Index_Lon < info.Length))
                     plane.Lon = To_Lon(info[Settings.Index_Lon]);
                 else
                     plane.Lon = double.MinValue;
-                if ((Settings.Index_Alt > 0) && (Settings.Index_Alt < info.Length))
+                if ((Settings.Index_Alt >= 0) && (Settings.Index_Alt < info.Length))
                     plane.Alt = To_Alt(info[Settings.Index_Alt]);
                 else
                     plane.Alt = double.MinValue;
-                if ((Settings.Index_Speed > 0) && (Settings.Index_Speed < info.Length))
+                if ((Settings.Index_Speed >= 0) && (Settings.Index_Speed < info.Length))
                     plane.Speed = To_Speed(info[Settings.Index_Speed]);
                 else
                     plane.Speed = int.MinValue;
-                if ((Settings.Index_Track > 0) && (Settings.Index_Track < info.Length))
+                if ((Settings.Index_Track >= 0) && (Settings.Index_Track < info.Length))
                     plane.Track = To_Track(info[Settings.Index_Track]);
                 else
                     plane.Track = int.MinValue;
-                if ((Settings.Index_Call > 0) && (Settings.Index_Call < info.Length))
+                if ((Settings.Index_Call >= 0) && (Settings.Index_Call < info.Length))
                     plane.Call = To_Call(info[Settings.Index_Call]);
                 else
                     plane.Call = "";
-                if ((Settings.Index_Type > 0) && (Settings.Index_Type < info.Length))
+                if ((Settings.Index_Type >= 0) && (Settings.Index_Type < info.Length))
                     plane.Type = To_Type(info[Settings.Index_Type]);
                 else
                     plane.Type = "";
-                if ((Settings.Index_Reg > 0) && (Settings.Index_Reg < info.Length))
+                if ((Settings.Index_Reg >= 0) && (Settings.Index_Reg < info.Length))
                     plane.Reg = To_Reg(info[Settings.Index_Reg]);
                 else
                     plane.Reg = "";
@@ -635,36 +642,11 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         private bool IsUTC(string s)
         {
-            // get current time  in all three formats
-            DateTime now = DateTime.UtcNow;
-            int now_int = (Int32)(now.Subtract(new DateTime(1970, 1, 1))).TotalSeconds;
-            long now_long = (long)now_int * 1000;
-
-            s = s.Trim();
-            // to short for a UTC value
-            if (s.Length < 10)
+            // only inference uses the clock window: +/- 1000 s around the current time
+            DateTime utc;
+            if (!TryParseUTC(s, out utc))
                 return false;
-            if (!IsInt(s))
-            {
-                // maybe DateTime formatted
-                if (!s.ToCharArray().Any(c => "-_:".Contains(c)))
-                    return false;
-            }
-            // assuming int
-            long l = 0;
-            // assuming integer values
-            if (s.Length < 13)
-            {
-                // assuming UNIX time in sec
-                if (!long.TryParse(s, out l))
-                    return false;
-                if (Math.Abs(now_int - l) > 1000)
-                    return false;
-            }
-            // assuming UNIX time in msec
-            if (!long.TryParse(s, out l))
-                return false;
-            if (Math.Abs(now_long - l) > 1000000)
+            if (Math.Abs((utc - DateTime.UtcNow).TotalSeconds) > 1000)
                 return false;
             // all checks passed
             return true;
@@ -707,16 +689,47 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             if (!IsInt(s) && !IsDouble(s))
                 return false;
             double d = To_Double(s);
+            // use the same unit bounds as the conversion
+            return IsAltInRange(d);
+        }
+
+        // units are normalized once (trimmed, case-insensitive)
+        private bool IsMetricAlt()
+        {
+            return (Settings.Units_Alt != null) && (Settings.Units_Alt.Trim().ToLower() == "m");
+        }
+
+        private bool IsMetricSpeed()
+        {
+            return (Settings.Units_Speed != null) && (Settings.Units_Speed.Trim().ToLower() == "km/h");
+        }
+
+        // altitude bounds in the configured unit: 0..30000 m or 0..100000 ft
+        private bool IsAltInRange(double d)
+        {
+            if (double.IsNaN(d) || double.IsInfinity(d) || (d == double.MinValue))
+                return false;
             // don't accept negative values though they might occur
             if (d < 0)
                 return false;
-            if ((Settings.Units_Alt.ToLower() == "m ") && (d > 30000))
-                return false;
+            if (IsMetricAlt())
+                return d <= 30000;
             // assuming altitude in feet
-            if (d > 100000)
+            return d <= 100000;
+        }
+
+        // speed bounds in the configured unit: 0..1000 km/h or 0..550 kts
+        private bool IsSpeedInRange(double d)
+        {
+            if (double.IsNaN(d) || double.IsInfinity(d) || (d == double.MinValue))
                 return false;
-            // all checks passed
-            return true;
+            if (d < 0)
+                return false;
+            // don't accept higher values though they might occur
+            if (IsMetricSpeed())
+                return d <= 1000;
+            // assuming speed in kts
+            return d <= 550;
         }
 
         private bool IsTrack(string s)
@@ -741,16 +754,8 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             if (!IsInt(s) && !IsDouble(s))
                 return false;
             double d = To_Double(s);
-            if (d < 0)
-                return false;
-            // don't accept higher values though they might occur
-            if ((Settings.Units_Speed.ToLower() == "km/h ") && (d > 1000))
-                return false;
-            // assuming speed in kts
-            if (d > 550)
-                return false;
-            // all checks passed
-            return true;
+            // use the same unit bounds as the conversion
+            return IsSpeedInRange(d);
         }
 
         private bool IsReg(string s)
@@ -813,55 +818,57 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         public DateTime To_UTC(string s)
         {
+            DateTime utc;
+            if (TryParseUTC(s, out utc))
+                return utc;
+            return DateTime.MinValue;
+        }
+
+        // one checked UTC parser for detection and mapping
+        // UTC could be either:
+        // a signed 64-bit integer (JSON integer or decimal integer string): absolute values below 10,000,000,000 are
+        // seconds since 1970-01-01, values at or above are milliseconds (fixed precedence, no retry with the other unit)
+        // an ISO date/time string: an explicit offset is honoured, a string without offset is taken as UTC
+        // fractional or overflowing numbers and converted years outside 1..9999 are rejected
+        public bool TryParseUTC(string s, out DateTime utc)
+        {
+            utc = DateTime.MinValue;
             if (String.IsNullOrEmpty(s))
-                return DateTime.MinValue;
+                return false;
             // remove qoutes and spaces, if any
             s = s.Replace("\"", String.Empty).Trim();
-            // UTC could be either:
-            // a 32bit integer containing seconds since 1970-01-01  
-            // a 64bit ticks containing ticks[ms] since 1970-01-01
-            // a valid DateTime string, like "yyyy-MM-dd HH:mm:ss"
-            // try to convert UNIX times first
-            if ((s.Length >= 10) && IsInt(s))
+            if (s.Length == 0)
+                return false;
+            long l;
+            if (long.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out l))
             {
                 try
                 {
-                    if (s.Length > 10)
-                    {
-                        // try to convert to milliseconds
-                        // try to convert to seconds
-                        long l = System.Convert.ToInt64(s);
-                        DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                        timestamp = timestamp.AddMilliseconds(l);
-                        return timestamp;
-                    }
+                    DateTime epoch = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
+                    if (Math.Abs((decimal)l) < 10000000000m)
+                        utc = epoch.AddSeconds(l);
                     else
-                    {
-                        // try to convert to seconds
-                        long l = System.Convert.ToInt64(s);
-                        DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                        timestamp = timestamp.AddSeconds(l);
-                        return timestamp;
-                    }
+                        utc = epoch.AddMilliseconds(l);
+                    return true;
                 }
-                catch (Exception ex)
+                catch (ArgumentOutOfRangeException)
                 {
-                    //                    Console.WriteLine("[" + System.Reflection.MethodBase.GetCurrentMethod().Name + "]" + ex.Message + ": " + s);
+                    return false;
                 }
             }
+            // reject other numeric forms (fractions, exponents, overflow)
+            double d;
+            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d) ||
+                double.TryParse(s, NumberStyles.Float, CultureInfo.CurrentCulture, out d))
+                return false;
             // check for Standard DateTime notation
-            try
+            DateTimeOffset dto;
+            if (DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out dto))
             {
-                // try to convert to UTC timestamp
-                DateTime timestamp;
-                if (DateTime.TryParse(s, out timestamp))
-                    return timestamp;
+                utc = dto.UtcDateTime;
+                return true;
             }
-            catch (Exception ex)
-            {
-                //               Console.WriteLine("[" + System.Reflection.MethodBase.GetCurrentMethod().Name + "]" + ex.Message + ": " + s);
-            }
-            return DateTime.MinValue;
+            return false;
         }
 
         public string To_Hex(string s)
@@ -937,20 +944,20 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
         }
 
 
-        public int To_Alt(string s)
+        public double To_Alt(string s)
         {
             s = s.Replace("\"", String.Empty).Trim();
             try
             {
-                // try to convert to integer
-                long alt = System.Convert.ToInt64(s);
-                // convert m to ft
-                if (Settings.Units_Alt.ToLower() == "m")
-                    alt = (int)((double)alt * 3.28084);
-                // check bounds
-                if ((alt < 0) || (alt > 100000))
+                // convert to double, keep finite fractions
+                double alt = To_Double(s);
+                // check bounds in the configured unit
+                if (!IsAltInRange(alt))
                     return int.MinValue;
-                return (int)alt;
+                // convert m to ft
+                if (IsMetricAlt())
+                    alt = alt * 3.28084;
+                return alt;
             }
             catch (Exception ex)
             {
@@ -959,17 +966,17 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             return int.MinValue;
         }
 
-        public int To_Track(string s)
+        public double To_Track(string s)
         {
             s = s.Replace("\"", String.Empty).Trim();
             try
             {
-                // try to convert to integer
-                long track = System.Convert.ToInt64(s);
+                // convert to double, keep finite fractions
+                double track = To_Double(s);
                 // check bounds
-                if ((track < 0) || (track > 360))
+                if (double.IsNaN(track) || (track < 0) || (track > 360))
                     return int.MinValue;
-                return (int)track;
+                return track;
             }
             catch (Exception ex)
             {
@@ -978,19 +985,20 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
             return int.MinValue;
         }
 
-        public int To_Speed(string s)
+        public double To_Speed(string s)
         {
             s = s.Replace("\"", String.Empty).Trim();
             try
             {
-                // try to convert to integer
-                long speed = System.Convert.ToInt64(s);
-                // convert km/h to kts
-                if (Settings.Units_Speed.ToLower() == "km/h")
-                    return (int)((double)speed / 1.852);
-                if ((speed < 0) || (speed > 550))
+                // convert to double, keep finite fractions
+                double speed = To_Double(s);
+                // check bounds in the configured unit
+                if (!IsSpeedInRange(speed))
                     return int.MinValue;
-                return (int)speed;
+                // convert km/h to kts
+                if (IsMetricSpeed())
+                    return speed / 1.852;
+                return speed;
             }
             catch (Exception ex)
             {
@@ -1273,6 +1281,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         private void AddElement(string key, dynamic el)
         {
+            // ignore null entries
+            if (el == null)
+                return;
             string typename = el.GetType().Name;
             if (typename.ToLower().Contains("dictionary"))
             {
@@ -1315,9 +1326,10 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 ElementInfo info = new ElementInfo(key, typename, c, el);
                 Elements.Add(info);
                 // recurse elements, key is a unique ID 
+                // array elements have no real key: leave column 0 empty instead of a synthetic ID
                 foreach (dynamic e in el)
                 {
-                    AddElement(Guid.NewGuid().ToString(), e);
+                    AddElement("", e);
                 }
             }
             else if (typename.ToLower().Contains("arraylist"))
@@ -1339,9 +1351,10 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 Elements.Add(info);
                 Console.WriteLine("Element found: " + info.Key + "; " + info.TypeName + "; " + c.ToString() + "; ", el.ToString());
                 // recurse elements, key is a unique ID 
+                // array elements have no real key: leave column 0 empty instead of a synthetic ID
                 foreach (dynamic e in el)
                 {
-                    AddElement(Guid.NewGuid().ToString(), e);
+                    AddElement("", e);
                 }
             }
         }
@@ -1358,7 +1371,10 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 int count = 1;
                 foreach (dynamic e in el.Element.Values)
                 {
-                    if (e.GetType().IsPrimitive || (e.GetType().Name.ToLower() == "string"))
+                    // classify numeric cells (decimal) as in arrays
+                    // a null cell stays missing (empty) at its column index
+                    string typename = (e == null) ? "null" : e.GetType().Name;
+                    if ((e != null) && (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal")))
                     {
                         info[count] = e.ToString();
                     }
@@ -1375,8 +1391,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 int count = 1;
                 foreach (dynamic e in el.Element)
                 {
-                    string typename = e.GetType().Name;
-                    if (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal"))
+                    // a null cell stays missing (empty) at its column index
+                    string typename = (e == null) ? "null" : e.GetType().Name;
+                    if ((e != null) && (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal")))
                     {
                         info[count] = e.ToString();
                     }
@@ -1393,8 +1410,9 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 int count = 1;
                 foreach (dynamic e in el.Element)
                 {
-                    string typename = e.GetType().Name;
-                    if (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal"))
+                    // a null cell stays missing (empty) at its column index
+                    string typename = (e == null) ? "null" : e.GetType().Name;
+                    if ((e != null) && (e.GetType().IsPrimitive || (typename.ToLower() == "string") || (typename.ToLower() == "decimal")))
                     {
                         info[count] = e.ToString();
                     }
@@ -1410,9 +1428,16 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
 
         private void GetColumnInfo()
         {
+            // independent extrema and mean over the finite numeric samples of each column
             double[] sum = new double[MinColumns.Length];
+            int[] samples = new int[MinColumns.Length];
             for (int i = 0; i < sum.Length; i++)
+            {
                 sum[i] = 0;
+                samples[i] = 0;
+                MinColumns[i] = double.MaxValue;
+                MaxColumns[i] = double.MinValue;
+            }
             foreach (string[] info in PlaneList)
             {
                 if (info == null)
@@ -1423,14 +1448,15 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                     {
                         IsDoubleColumns[i]++;
                         double d = To_Double(info[i]);
-                        if (d != double.MinValue)
+                        if ((d != double.MinValue) && !double.IsNaN(d) && !double.IsInfinity(d))
                         {
                             if (d < MinColumns[i])
                                 MinColumns[i] = d;
-                            else if (d > MaxColumns[i])
+                            if (d > MaxColumns[i])
                                 MaxColumns[i] = d;
+                            sum[i] = sum[i] + d;
+                            samples[i]++;
                         }
-                        sum[i] = sum[i] + d;
                     }
                     if (IsInt(info[i]))
                     {
@@ -1440,10 +1466,11 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                         {
                             if (l < MinColumns[i])
                                 MinColumns[i] = l;
-                            else if (l > MaxColumns[i])
+                            if (l > MaxColumns[i])
                                 MaxColumns[i] = l;
+                            sum[i] = sum[i] + l;
+                            samples[i]++;
                         }
-                        sum[i] = sum[i] + l;
                     }
                     if (IsHex(info[i]))
                         IsHexColumns[i]++;
@@ -1466,7 +1493,19 @@ namespace AirScout.PlaneFeeds.Plugin.FlexJSON
                 }
             }
             for (int i = 0; i < sum.Length; i++)
-                MeanColumns[i] = sum[i] / PlaneList.Count();
+            {
+                if (samples[i] > 0)
+                {
+                    MeanColumns[i] = sum[i] / samples[i];
+                }
+                else
+                {
+                    // no numeric samples: keep the former neutral values
+                    MinColumns[i] = 0;
+                    MaxColumns[i] = 0;
+                    MeanColumns[i] = 0;
+                }
+            }
         }
 
         private void GetAllPlaneInfos(dynamic obj)

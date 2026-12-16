@@ -86,25 +86,29 @@ namespace AirScout.Core
                     {
                         case BAND.B50M:
                             {
-                                row["K-FACTOR"] = 1.6;
+                                // standard-gradient k-factor on every band (ITU-R P.834)
+                                row["K-FACTOR"] = Properties.Settings.Default.Path_Default_K_Factor;
                                 row["F1-CLEARANCE"] = 0.1;
                                 break;
                             }
                         case BAND.B70M:
                             {
-                                row["K-FACTOR"] = 1.6;
+                                // standard-gradient k-factor on every band (ITU-R P.834)
+                                row["K-FACTOR"] = Properties.Settings.Default.Path_Default_K_Factor;
                                 row["F1-CLEARANCE"] = 0.1;
                                 break;
                             }
                         case BAND.B144M:
                             {
-                                row["K-FACTOR"] = 1.5;
+                                // standard-gradient k-factor on every band (ITU-R P.834)
+                                row["K-FACTOR"] = Properties.Settings.Default.Path_Default_K_Factor;
                                 row["F1-CLEARANCE"] = 0.2;
                                 break;
                             }
                         case BAND.B432M:
                             {
-                                row["K-FACTOR"] = 1.4;
+                                // standard-gradient k-factor on every band (ITU-R P.834)
+                                row["K-FACTOR"] = Properties.Settings.Default.Path_Default_K_Factor;
                                 row["F1-CLEARANCE"] = 0.4;
                                 break;
                             }

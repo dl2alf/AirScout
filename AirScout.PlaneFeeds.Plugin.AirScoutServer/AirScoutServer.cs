@@ -289,11 +289,11 @@ namespace AirScout.PlaneFeeds.Plugin.AirScoutServer
             // nothing to do
         }
 
-        private DateTime UNIXTimeToDateTime(int ut)
+        private DateTime UNIXTimeToDateTime(long ut)
         {
-            if (ut == int.MinValue)
+            if (ut == long.MinValue)
                 return DateTime.MinValue;
-            else if (ut == int.MaxValue)
+            else if (ut == long.MaxValue)
                 return DateTime.MaxValue;
             DateTime dt = new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
             return dt.AddSeconds(ut);
@@ -345,59 +345,24 @@ namespace AirScout.PlaneFeeds.Plugin.AirScoutServer
             {
                 Console.WriteLine("[" + this.GetType().Name + "]: Deserializing data from JSON");
 
-                // check for empty list 
-                if (json.Length < 20)
-                    return new PlaneFeedPluginPlaneInfoList();
-
-                // check for older versions
-                if (json.Contains("\"full_count\":") && json.Contains("\"version\":1"))
+                // dispatch on the parsed envelope, not on its length or formatting
+                // a JSON list is the current format, an object with version 1 and full_count is the legacy format
+                Newtonsoft.Json.Linq.JToken root = Newtonsoft.Json.Linq.JToken.Parse(json);
+                int candidates = 0;
+                int rejected = 0;
+                if (root.Type == Newtonsoft.Json.Linq.JTokenType.Array)
                 {
                     // get the planes position list
-                    JavaScriptSerializer js = new JavaScriptSerializer();
-                    Dictionary<string, object> root = js.Deserialize<Dictionary<string, object>>(json);
-                    string[] aclist = json.Split('[');
-                    foreach(string key in root.Keys)
+                    foreach (Newtonsoft.Json.Linq.JToken item in (Newtonsoft.Json.Linq.JArray)root)
                     {
-                        if (!key.StartsWith("0")) continue;
-
-                        dynamic ac = root[key];
+                        candidates++;
                         try
                         {
-                            PlaneFeedPluginPlaneInfo plane = new PlaneFeedPluginPlaneInfo();
-                            plane.Hex = !String.IsNullOrEmpty(ac[0]) ? ac[0] : "";
-                            plane.Call = !String.IsNullOrEmpty(ac[16]) ? ac[16] : "";
-                            plane.Lat = (double)ac[1];
-                            plane.Lon = (double)ac[2];
-                            plane.Alt = (double)ac[4];
-                            plane.Track = (double)ac[3];
-                            plane.Speed = (double)ac[5];
-                            plane.Type = !String.IsNullOrEmpty(ac[8]) ? ac[8] : "";
-                            plane.Category = 0;
-                            plane.Manufacturer = "";
-                            plane.Model = "";
-                            plane.Time = UNIXTimeToDateTime((int)ac[10]);
-                            planes.Add(plane);
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine("[" + this.GetType().Name + "]: " + ex.Message);
-                        }
-                    }
-                }
-                else
-                {
-                    // get the planes position list
-                    List<PlaneJSON> aclist = JsonConvert.DeserializeObject<List<PlaneJSON>>(json);
-                    Console.WriteLine("[" + this.GetType().Name + "]: Created object from JSON is " + aclist.GetType().ToString());
-
-                    // analyze json string for planes data
-                    foreach (PlaneJSON ac in aclist)
-                    {
-                        try
-                        {
+                            PlaneJSON ac = item.ToObject<PlaneJSON>();
                             PlaneFeedPluginPlaneInfo plane = new PlaneFeedPluginPlaneInfo();
                             plane.Hex = !String.IsNullOrEmpty(ac.Hex) ? ac.Hex : "";
                             plane.Call = !String.IsNullOrEmpty(ac.Call) ? ac.Call : "";
+                            plane.Reg = !String.IsNullOrWhiteSpace(ac.Reg) ? ac.Reg.Trim() : "";
                             plane.Lat = (ac.Lat != null) ? (double)ac.Lat : double.NaN;
                             plane.Lon = (ac.Lon != null) ? (double)ac.Lon : double.NaN;
                             plane.Alt = (ac.Alt != null) ? (double)ac.Alt : double.NaN;
@@ -407,15 +372,67 @@ namespace AirScout.PlaneFeeds.Plugin.AirScoutServer
                             plane.Category = (ac.Category != null) ? (int)ac.Category : 0;
                             plane.Manufacturer = !String.IsNullOrEmpty(ac.Manufacturer) ? ac.Manufacturer : "";
                             plane.Model = !String.IsNullOrEmpty(ac.Model) ? ac.Model : "";
-                            plane.Time = (ac.Time != null) ? UNIXTimeToDateTime((int)ac.Time) : DateTime.MinValue;
+                            plane.Time = (ac.Time != null) ? UNIXTimeToDateTime((long)ac.Time) : DateTime.MinValue;
                             planes.Add(plane);
                         }
                         catch (Exception ex)
                         {
+                            rejected++;
                             Console.WriteLine("[" + this.GetType().Name + "]: " + ex.Message);
                         }
                     }
                 }
+                else if (root.Type == Newtonsoft.Json.Linq.JTokenType.Object)
+                {
+                    // check for older versions: integer version 1 and nonnegative integer full_count
+                    Newtonsoft.Json.Linq.JObject legacy = (Newtonsoft.Json.Linq.JObject)root;
+                    Newtonsoft.Json.Linq.JToken version = legacy["version"];
+                    Newtonsoft.Json.Linq.JToken fullcount = legacy["full_count"];
+                    if ((version == null) || (version.Type != Newtonsoft.Json.Linq.JTokenType.Integer) || ((long)version != 1) ||
+                        (fullcount == null) || (fullcount.Type != Newtonsoft.Json.Linq.JTokenType.Integer) || ((long)fullcount < 0))
+                        throw new FormatException("Unsupported response format.");
+                    // every entry except the metadata is a candidate record, independent of its key
+                    foreach (Newtonsoft.Json.Linq.JProperty entry in legacy.Properties())
+                    {
+                        if ((entry.Name == "version") || (entry.Name == "full_count") || (entry.Name == "stats"))
+                            continue;
+                        candidates++;
+                        try
+                        {
+                            Newtonsoft.Json.Linq.JArray ac = (Newtonsoft.Json.Linq.JArray)entry.Value;
+                            PlaneFeedPluginPlaneInfo plane = new PlaneFeedPluginPlaneInfo();
+                            plane.Hex = !String.IsNullOrEmpty((string)ac[0]) ? (string)ac[0] : "";
+                            plane.Call = !String.IsNullOrEmpty((string)ac[16]) ? (string)ac[16] : "";
+                            // registration is in slot 9
+                            plane.Reg = !String.IsNullOrWhiteSpace((string)ac[9]) ? ((string)ac[9]).Trim() : "";
+                            plane.Lat = (double)ac[1];
+                            plane.Lon = (double)ac[2];
+                            plane.Alt = (double)ac[4];
+                            plane.Track = (double)ac[3];
+                            plane.Speed = (double)ac[5];
+                            plane.Type = !String.IsNullOrEmpty((string)ac[8]) ? (string)ac[8] : "";
+                            plane.Category = 0;
+                            plane.Manufacturer = "";
+                            plane.Model = "";
+                            plane.Time = UNIXTimeToDateTime((long)ac[10]);
+                            planes.Add(plane);
+                        }
+                        catch (Exception ex)
+                        {
+                            rejected++;
+                            Console.WriteLine("[" + this.GetType().Name + "]: " + ex.Message);
+                        }
+                    }
+                }
+                else
+                {
+                    throw new FormatException("Unsupported response format.");
+                }
+                // report the number of rejected records, fail if every candidate record was rejected
+                if (rejected > 0)
+                    Console.WriteLine("[" + this.GetType().Name + "]: Rejected " + rejected + " of " + candidates + " aircraft records");
+                if ((candidates > 0) && (rejected >= candidates))
+                    throw new FormatException("All " + candidates + " aircraft records rejected.");
             }
             catch (Exception ex)
             {

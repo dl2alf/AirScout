@@ -2170,8 +2170,8 @@ namespace AirScout
             Say("Starting background threads...");
             if ((bw_AirportMapper != null) && !bw_AirportMapper.IsBusy)
                 bw_AirportMapper.RunWorkerAsync();
-            if ((bw_JSONWriter != null) && !bw_JSONWriter.IsBusy)
-                bw_JSONWriter.RunWorkerAsync();
+            // planes.json is computed at request time by the webserver from the live cache
+            // do not start the file writer anymore
             if ((bw_NewsFeed != null) && !bw_NewsFeed.IsBusy)
                 bw_NewsFeed.RunWorkerAsync();
             if ((bw_AircraftDatabaseMaintainer != null) && (!bw_AircraftDatabaseMaintainer.IsBusy))
@@ -4866,8 +4866,10 @@ namespace AirScout
             else
                 lon = Math.Abs(info.Lon).ToString("000.00") + "°W";
             int mins = 0;
-            if (info.Speed > 0)
-                mins = (int)(info.IntQRB / UnitConverter.kts_kmh(info.Speed) * 60.0);
+            // ETA is only available for a forward crossing (directed along-track distance)
+            bool hasETA = (info.Speed > 0) && !double.IsNaN(info.ForwardDist);
+            if (hasETA)
+                mins = (int)(info.ForwardDist / UnitConverter.kts_kmh(info.Speed) * 60.0);
             // fill tooltip texts
             m.ToolTipText = info.Call + "\n--------------------";
             if (Properties.Settings.Default.InfoWin_Position)
@@ -4901,7 +4903,12 @@ namespace AirScout
                         m.ToolTipText += "\nDist: " + UnitConverter.km_mi(info.IntQRB).ToString("F0") + "mi";
                 }
                 if (Properties.Settings.Default.InfoWin_Time)
-                    m.ToolTipText += "\nTime: " + (CurrentTime + new TimeSpan(0, mins, 0)).ToString("HH:mm") + " [ " + mins.ToString("") + "min]";
+                {
+                    if (hasETA)
+                        m.ToolTipText += "\nTime: " + (CurrentTime + new TimeSpan(0, mins, 0)).ToString("HH:mm") + " [ " + mins.ToString("") + "min]";
+                    else
+                        m.ToolTipText += "\nTime: n/a";
+                }
                 if (Properties.Settings.Default.InfoWin_Angle)
                     m.ToolTipText += "\nAngle: " + (info.Angle / Math.PI * 180.0).ToString("F0") + "°";
                 if (Properties.Settings.Default.InfoWin_Epsilon)
@@ -4953,6 +4960,27 @@ namespace AirScout
             return m;
         }
 
+        private bool IsPlaneCandidate(PlaneInfo plane)
+        {
+            // common candidate filter for map, watchlist and alarm
+            // altitude floor: the higher of both minimum altitude settings
+            double minalt = Math.Max(Properties.Settings.Default.Planes_MinAlt, Properties.Settings.Default.Planes_Filter_Min_Alt);
+            if (plane.Alt_m < minalt)
+                return false;
+            if (plane.Category < Properties.Settings.Default.Planes_Filter_Min_Category)
+                return false;
+            // per-band angle ceilings [deg], 0 or not finite = disabled
+            BandSetting bandsetting = Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band];
+            double maxsquint = bandsetting.MaxSquint;
+            if ((maxsquint > 0) && (maxsquint < double.MaxValue) && !double.IsInfinity(maxsquint) && (plane.Squint / Math.PI * 180.0 > maxsquint))
+                return false;
+            double maxelevation = bandsetting.MaxElevation;
+            if ((maxelevation > 0) && (maxelevation < double.MaxValue) && !double.IsInfinity(maxelevation) &&
+                ((plane.Eps1 / Math.PI * 180.0 > maxelevation) || (plane.Eps2 / Math.PI * 180.0 > maxelevation)))
+                return false;
+            return true;
+        }
+
         private void DrawPlanes()
         {
             bool alarm = false;
@@ -4973,7 +5001,8 @@ namespace AirScout
                 try
                 {
                     // show planes if it meets filter criteria
-                    if ((plane.Alt_m >= Properties.Settings.Default.Planes_MinAlt) && (plane.Category >= Properties.Settings.Default.Planes_Filter_Min_Category))
+                    // use the common candidate filter (same as watchlist)
+                    if (IsPlaneCandidate(plane))
                     {
                         // check selected state
                         isselected = SelectedPlanes.IndexOf(plane.Hex) >= 0;
@@ -4983,7 +5012,8 @@ namespace AirScout
                             case 100:
                                 gmo_Planes.Markers.Add(CreatePlaneDetailed(plane, isselected));
                                 // set alarm
-                                if (plane.IntQRB < Properties.Settings.Default.Alarm_Distance)
+                                // only for a forward crossing (ETA available), forward distance strictly below alarm distance
+                                if (!double.IsNaN(plane.ForwardDist) && (plane.ForwardDist < Properties.Settings.Default.Alarm_Distance))
                                 {
                                     alarm = true;
                                     alarm_msg = plane.Call;
@@ -4992,7 +5022,8 @@ namespace AirScout
                             case 75:
                                 gmo_Planes.Markers.Add(CreatePlaneDetailed(plane, isselected));
                                 // set alarm
-                                if (plane.IntQRB < Properties.Settings.Default.Alarm_Distance)
+                                // only for a forward crossing (ETA available), forward distance strictly below alarm distance
+                                if (!double.IsNaN(plane.ForwardDist) && (plane.ForwardDist < Properties.Settings.Default.Alarm_Distance))
                                 {
                                     alarm = true;
                                     alarm_msg = plane.Call;
@@ -5129,20 +5160,24 @@ namespace AirScout
             // Log.WriteMessage("Getting plane positions from database: " + allplanes.Count().ToString() + " plane(s), " + st.ElapsedMilliseconds.ToString() + " ms.");
             // clear active planes
             ActivePlanes.Clear();
+            // nearest plane is selected globally over all paths
+            // a later path without a qualifying plane must not remove an earlier winner
+            NearestPlane = null;
 
             foreach (PropagationPathDesignator ppath in PropagationPaths)
             {
                 st.Reset();
                 st.Start();
-                NearestPlane = null;
                 double highestpotential = 0;
                 // get nearest planes per path
-                List<PlaneInfo> nearestplanes = AircraftData.Database.GetNearestPlanes(DateTime.UtcNow, ppath, allplanes, Properties.Settings.Default.Planes_Filter_Max_Circumcircle, Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance, Properties.Settings.Default.Planes_MaxAlt, Properties.Settings.Default.Planes_MaxDelta);
+                // use the same analysis time as for the plane positions (replay time in HISTORY mode)
+                List<PlaneInfo> nearestplanes = AircraftData.Database.GetNearestPlanes(CurrentTime, ppath, allplanes, Properties.Settings.Default.Planes_Filter_Max_Circumcircle, Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance, Properties.Settings.Default.Planes_MaxAlt, Properties.Settings.Default.Planes_MaxDelta);
 
                 foreach (PlaneInfo plane in nearestplanes)
                 {
                     // maintain highest potential
-                    if ((plane.Alt_m >= Properties.Settings.Default.Planes_Filter_Min_Alt) && (plane.Category >= Properties.Settings.Default.Planes_Filter_Min_Category) && (plane.Potential > highestpotential))
+                    // use the common candidate filter (same as map and alarm)
+                    if (IsPlaneCandidate(plane) && (plane.Potential > highestpotential))
                         highestpotential = plane.Potential;
                     // add or update plane in active planes list
                     PlaneInfo activeplane;
@@ -5169,8 +5204,8 @@ namespace AirScout
                         ActivePlanes.Add(plane.Hex, plane);
                     }
                     // maintain nearest plane info
-                    // check if plane is within MaxDistance
-                    if (plane.IntQRB < Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance)
+                    // check if plane is within MaxDistance (inclusive, same as near classification)
+                    if (plane.IntQRB <= Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance)
                     {
                         if (NearestPlane == null)
                         {
@@ -5186,6 +5221,9 @@ namespace AirScout
                         {
                             // use nearer plane if same potential
                             if (plane.IntQRB < NearestPlane.IntQRB)
+                                NearestPlane = plane;
+                            // break ties by aircraft identity to be independent of path order
+                            else if ((plane.IntQRB == NearestPlane.IntQRB) && (String.CompareOrdinal(plane.Hex, NearestPlane.Hex) < 0))
                                 NearestPlane = plane;
                         }
                     }
@@ -6832,7 +6870,18 @@ namespace AirScout
                 Time_Offline_Interval = 1;
             if ((AllPositions == null) || (AllPositions.Count == 0))
                 return;
-            CrossingHistoryDlg Dlg = new CrossingHistoryDlg(dtp_Analysis_MinValue.Value, dtp_Analysis_MaxValue.Value, 60, ref AllPositions);
+            // pass a snapshot of the live propagation path to MyCall --> DXCall, so history and live view use the same path
+            PropagationPathDesignator livepath = null;
+            foreach (PropagationPathDesignator ppath in PropagationPaths)
+            {
+                if ((ppath != null) && (ppath.Location1 != null) && (ppath.Location2 != null) &&
+                    (ppath.Location1.Call == Properties.Settings.Default.MyCall) && (ppath.Location2.Call == Properties.Settings.Default.DXCall))
+                {
+                    livepath = ppath;
+                    break;
+                }
+            }
+            CrossingHistoryDlg Dlg = new CrossingHistoryDlg(dtp_Analysis_MinValue.Value, dtp_Analysis_MaxValue.Value, 60, ref AllPositions, livepath);
             Dlg.ShowDialog();
         }
 
@@ -7277,12 +7326,13 @@ namespace AirScout
                 {
                     foreach (PlaneInfo planeinfo in nearestplanes)
                     {
-                        if ((planeinfo.IntPoint != null) && (planeinfo.Potential > 0))
+                        // omit planes without a forward crossing (no ETA available)
+                        if ((planeinfo.IntPoint != null) && (planeinfo.Potential > 0) && (planeinfo.Speed > 0) && !double.IsNaN(planeinfo.ForwardDist))
                         {
                             int mins = 0;
                             if (planeinfo.Speed > 0)
-                                mins = (int)(planeinfo.IntQRB / (double)planeinfo.Speed / 1.852 * 60.0);
-                            planes = planes + planeinfo.Call + "," + PlaneCategories.GetShortStringValue(planeinfo.Category) + "," + ((int)planeinfo.IntQRB).ToString() + "," + planeinfo.Potential.ToString() + "," + mins.ToString() + ",";
+                                mins = (int)(planeinfo.ForwardDist / (double)planeinfo.Speed / 1.852 * 60.0);
+                            planes = planes + planeinfo.Call + "," + PlaneCategories.GetShortStringValue(planeinfo.Category) + "," + ((int)planeinfo.ForwardDist).ToString() + "," + planeinfo.Potential.ToString() + "," + mins.ToString() + ",";
                             count++;
                         }
                     }
@@ -7675,28 +7725,66 @@ namespace AirScout
                     WebResponse myWebResponse = myWebRequest.GetResponse();
                     Stream ReceiveStream = myWebResponse.GetResponseStream();
                     Encoding encode = System.Text.Encoding.GetEncoding("utf-8");
-                    StreamReader readStream = new StreamReader(ReceiveStream, encode);
-                    string json = readStream.ReadToEnd();
+                    // read at most 8 MiB of response text (budget for 262,144 bins) before parsing
+                    const int maxbytes = 8 * 1024 * 1024;
+                    if (myWebResponse.ContentLength > maxbytes)
+                        throw (new FormatException("Format Exception: Response too large."));
+                    MemoryStream received = new MemoryStream();
+                    byte[] buffer = new byte[81920];
+                    int read;
+                    while ((read = ReceiveStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (received.Length + read > maxbytes)
+                            throw (new FormatException("Format Exception: Response too large."));
+                        received.Write(buffer, 0, read);
+                    }
+                    if ((myWebResponse.ContentLength >= 0) && (received.Length < myWebResponse.ContentLength))
+                        throw (new FormatException("Format Exception: Truncated response."));
+                    string json = encode.GetString(received.ToArray());
                     if (!json.StartsWith("["))
                         throw (new FormatException("Format Exception: Not a JSON file."));
-                    // split the JSON string
-                    // a[1] contains the header 
-                    // h contains alle header items
-                    // d contains all data items
-                    string[] a = json.Split('[');
-                    a[1] = a[1].Replace(":", ",");
-                    string[] h = a[1].Split(',');
-                    a[2] = a[2].Replace("\r\n", "");
-                    a[2] = a[2].Remove(a[2].IndexOf("]") - 1);
-                    a[2] = a[2].Replace(",", ";");
-                    a[2] = a[2].Replace(".", ",");
-                    double[] d = System.Array.ConvertAll(a[2].Split(';'), new Converter<string, double>(Double.Parse));
-                    // get the time stamp
-                    long l = (long)System.Convert.ToDouble(h[1], CultureInfo.InvariantCulture);
-                    DateTime utc = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                    utc = utc.AddSeconds(l);
-                    // get number of bins
-                    int count = System.Convert.ToInt32(h[13]);
+                    // parse the JSON export completely: [ {header}, [bin, bin, ...] ]
+                    // the header contains the time stamp as 1st item and the number of bins as 7th item
+                    // numbers are read independent of the local culture
+                    double[] d;
+                    DateTime utc;
+                    int count;
+                    try
+                    {
+                        JArray root = JArray.Parse(json);
+                        List<JProperty> h = ((JObject)root[0]).Properties().ToList();
+                        JArray bins = (JArray)root[1];
+                        // get the time stamp (checked UTC epoch seconds)
+                        if ((h[0].Value.Type != JTokenType.Integer) && (h[0].Value.Type != JTokenType.Float))
+                            throw new FormatException("time stamp");
+                        double t = h[0].Value.ToObject<double>();
+                        if (double.IsNaN(t) || double.IsInfinity(t))
+                            throw new FormatException("time stamp");
+                        long l = checked((long)t);
+                        utc = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
+                        utc = utc.AddSeconds(l);
+                        // get number of bins, must be positive and match the complete bin array
+                        if (h[6].Value.Type != JTokenType.Integer)
+                            throw new FormatException("bin count");
+                        count = h[6].Value.ToObject<int>();
+                        if ((count <= 0) || (count != bins.Count))
+                            throw new FormatException("bin count");
+                        // get all bins, only finite numeric levels are accepted
+                        d = new double[bins.Count];
+                        for (int i = 0; i < bins.Count; i++)
+                        {
+                            if ((bins[i].Type != JTokenType.Integer) && (bins[i].Type != JTokenType.Float))
+                                throw new FormatException("bin value");
+                            d[i] = bins[i].ToObject<double>();
+                            if (double.IsNaN(d[i]) || double.IsInfinity(d[i]))
+                                throw new FormatException("bin value");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // report a fixed category only, never the received payload
+                        throw new FormatException("Format Exception: Invalid FFT data (" + ((ex is FormatException) ? ex.Message : ex.GetType().Name) + ").");
+                    }
                     msg = "FFT-Data received: " + count.ToString() + "bins. F1=" + f1.ToString() + "Hz, F2=" + f2.ToString() + "Hz";
                     bw_SpecLab_Receive.ReportProgress(1, msg);
                     double max = d.Max();
@@ -7995,6 +8083,10 @@ namespace AirScout
 
             // last recent calculated values
             TrackValues oldvalues = null;
+            // tracking geometry of oldvalues (stations, heights, band, k-factor)
+            string oldgeometry = "";
+            // maximum elapsed time [s] between two adjacent samples of the tracking loop for a doppler derivative
+            double maxdopplergap = 5.0;
             TRACKSTATUS oldstatus = TRACKSTATUS.NONE;
 
             // clients and ports
@@ -8050,6 +8142,8 @@ namespace AirScout
                     bw_Track.ReportProgress(1, TRACKSTATUS.STOPPED);
                     bw_Track.ReportProgress(2, ROTSTATUS.STOPPED);
 
+                    // invalidate doppler baseline when (re)starting tracking after a pause
+                    oldvalues = null;
                     // inner loop
                     while (Properties.Settings.Default.Track_Activate && !bw_Track.CancellationPending)
                     {
@@ -8068,6 +8162,16 @@ namespace AirScout
                                 }
                                 // track plane --> get plane position and calculate values
                                 PlaneInfo plane = Planes.Get(Properties.Settings.Default.Track_CurrentPlane, time, Properties.Settings.Default.Planes_Position_TTL);
+                                // invalidate oldvalues on bad sample
+                                if (plane == null)
+                                    oldvalues = null;
+                                // invalidate oldvalues on change of tracking geometry
+                                string geometry = Properties.Settings.Default.MyLat.ToString("R") + ";" + Properties.Settings.Default.MyLon.ToString("R") + ";" + Properties.Settings.Default.MyHeight.ToString("R") + ";" +
+                                    Properties.Settings.Default.DXLat.ToString("R") + ";" + Properties.Settings.Default.DXLon.ToString("R") + ";" + Properties.Settings.Default.DXHeight.ToString("R") + ";" +
+                                    Properties.Settings.Default.Band.ToString() + ";" + Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].K_Factor.ToString("R");
+                                if (geometry != oldgeometry)
+                                    oldvalues = null;
+                                oldgeometry = geometry;
                                 if (plane != null)
                                 {
                                     trackvalues.Hex = Properties.Settings.Default.Track_CurrentPlane;
@@ -8119,7 +8223,8 @@ namespace AirScout
                                         double myspeed = 0;
                                         double dxspeed = 0;
 
-                                        if (timediff > 0)
+                                        // use only adjacent samples with positive elapsed time
+                                        if ((timediff > 0) && (timediff <= maxdopplergap))
                                         {
                                             myspeed = (oldvalues.MySlantRange - trackvalues.MySlantRange) * 1000.0 / timediff;
                                             dxspeed = (oldvalues.DXSlantRange - trackvalues.DXSlantRange) * 1000.0 / timediff;
@@ -8300,12 +8405,16 @@ namespace AirScout
                             else
                             {
                                 // no tracking!
+                                // invalidate doppler baseline
+                                oldvalues = null;
                                 bw_Track.ReportProgress(1, TRACKSTATUS.STOPPED);
                                 bw_Track.ReportProgress(2, ROTSTATUS.STOPPED);
                             }
                         }
                         catch (Exception ex)
                         {
+                            // invalidate doppler baseline
+                            oldvalues = null;
                             // leave inner loop
                             bw_Track.ReportProgress(1, TRACKSTATUS.ERROR);
                             break;

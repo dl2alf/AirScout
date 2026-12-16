@@ -176,8 +176,7 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 }
 
                 // correct URL with V1.4.2.1 automatically
-                this.URL = this.URL.Replace("https://opensky-network.org/api/", "https://api.opensky-network.org/api/");
-                this.Save(true);
+                // (superseded: the V1.4.7.0 correction below restores the host this rewrite replaced)
 
                 // NASTY!!! correct URL with V1.4.4.0 automatically
                 // detect with searching for new parameter in XML
@@ -191,7 +190,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 }
 
                 // correct URL with V1.4.7.0 automatically
-                this.URL = this.URL.Replace("https://api.opensky-network.org/api/", "https://opensky-network.org/api/");
+                // replace only the legacy authority at the start of the URL, keep all other bytes
+                this.URL = CanonicalizeURL(this.URL);
                 this.Save(true);
             }
             catch (Exception ex)
@@ -200,6 +200,20 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             }
 
 
+        }
+
+        /// <summary>
+        /// Replaces the legacy authority https://api.opensky-network.org (default port, /api/ path prefix)
+        /// at the start of the URL with https://opensky-network.org.
+        /// Path, query, fragment and template tokens are preserved byte by byte.
+        /// The same text anywhere else in the URL is left untouched.
+        /// </summary>
+        public static string CanonicalizeURL(string url)
+        {
+            const string legacyauthority = "https://api.opensky-network.org";
+            if (!String.IsNullOrEmpty(url) && url.StartsWith(legacyauthority + "/api/", StringComparison.OrdinalIgnoreCase))
+                return "https://opensky-network.org" + url.Substring(legacyauthority.Length);
+            return url;
         }
 
         /// <summary>
@@ -213,6 +227,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             // be careful because Linux file system is case sensitive
             if (String.IsNullOrEmpty(filename))
                 filename = new Uri(Assembly.GetExecutingAssembly().GetName().CodeBase.Replace(".dll", ".cfg").Replace(".DLL", ".CFG")).LocalPath;
+            // store the canonical endpoint, also for values edited in the settings dialog
+            this.URL = CanonicalizeURL(this.URL);
             XmlAttributeOverrides overrides = new XmlAttributeOverrides();
             if (saveall)
             {
@@ -405,6 +421,14 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             string json = "";
             // calculate url and get json
             String url = VC.ReplaceAllVars(Settings.URL);
+            // request the configured coverage box from the exact stock endpoint only
+            if (url == "https://opensky-network.org/api/states/all")
+            {
+                url = url + "?lamin=" + args.MinLat.ToString(CultureInfo.InvariantCulture) +
+                    "&lomin=" + args.MinLon.ToString(CultureInfo.InvariantCulture) +
+                    "&lamax=" + args.MaxLat.ToString(CultureInfo.InvariantCulture) +
+                    "&lomax=" + args.MaxLon.ToString(CultureInfo.InvariantCulture);
+            }
             Console.WriteLine("[" + this.GetType().Name + "]: Creating web request: " + url);
             DateTime downloadstart = DateTime.UtcNow;
             if (!String.IsNullOrEmpty(Settings.OAuthClientID) && !String.IsNullOrEmpty(Settings.OAuthSecret))
@@ -412,9 +436,10 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 using (var client = new HttpClient())
                 {
                     var token = GetAccessToken();
-                    Console.WriteLine("Received access token: " + token);
+                    // never print the access token
+                    Console.WriteLine("Received access token.");
                     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                    var response = client.GetAsync(Settings.URL).Result;
+                    var response = client.GetAsync(url).Result;
                     response.EnsureSuccessStatusCode();
 
                     json = response.Content.ReadAsStringAsync().Result;
@@ -424,7 +449,7 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             {
                 using (var client = new WebClient())
                 {
-                    json = client.DownloadString(Settings.URL);
+                    json = client.DownloadString(url);
                 }
             }
 
@@ -433,8 +458,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             // check for errors
             if (!json.StartsWith("{"))
             {
-                // report the first characters of response
-                throw new Exception("Response: " + json.Substring(0, 80));
+                // report a fixed category only, never the response text
+                throw new Exception("Invalid response: not a JSON object (" + json.Length.ToString() + " characters).");
             }
             // save raw data to file if enabled
             if (Settings.SaveToFile)
@@ -470,7 +495,9 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                             // get hex first
                             plane.Hex = ReadPropertyString(ac, 0).ToUpper().Trim();
                             // get callsign
-                            plane.Call = ReadPropertyString(ac, 1).ToUpperInvariant().Trim();
+                            // a null callsign (no identification transmitted yet) maps to an empty identifier
+                            string call = ReadPropertyString(ac, 1);
+                            plane.Call = (call != null) ? call.ToUpperInvariant().Trim() : "";
                             // get position
                             plane.Lon = ReadPropertyDouble(ac, 5);
                             plane.Lat = ReadPropertyDouble(ac, 6);
@@ -483,8 +510,9 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                             // registration is not provided
                             plane.Reg = "";
                             // get position timestamp in sec
-                            int l = ReadPropertyInt(ac, 3);
-                            if (l != int.MinValue)
+                            // read as checked signed 64-bit epoch seconds (not limited to 32 bit)
+                            long l = ReadPropertyLong(ac, 3);
+                            if (l != long.MinValue)
                             {
                                 DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0);
                                 timestamp = timestamp.AddSeconds(l);
@@ -496,7 +524,8 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                                 continue;
                             }
                             // get type info
-                            plane.Type = ReadPropertyString(ac, 5);
+                            // the state vector does not carry an ICAO type (index 5 is the longitude), leave it to enrichment
+                            plane.Type = "";
 
                             // discard planes on ground
                             bool onground = ReadPropertyBool(ac, 8);
@@ -567,6 +596,22 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                 // do nothing if something went wrong
             }
             return i;
+        }
+
+        private long ReadPropertyLong(dynamic o, int propertyindex)
+        {
+            long l = long.MinValue;
+            try
+            {
+                double d = ReadPropertyDouble(o, propertyindex);
+                if ((d != double.MinValue) && !double.IsNaN(d) && (d > long.MinValue) && (d < long.MaxValue))
+                    l = checked((long)d);
+            }
+            catch
+            {
+                // do nothing if something went wrong
+            }
+            return l;
         }
 
         private double ReadPropertyDouble(dynamic o, int propertyindex)
@@ -691,49 +736,41 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
             // check for var separotors first
             if (s.Contains(VarSeparator))
             {
-                // OK, string is containing vars --> crack the string first and replace vars
-                try
+                // expand only supported %NAME% tokens and copy every other character verbatim
+                // percent escapes (%HH) are copied as indivisible sequences and are never decoded or re-encoded
+                StringBuilder sb = new StringBuilder();
+                int i = 0;
+                while (i < s.Length)
                 {
-                    string[] a = s.Split(VarSeparator);
-                    // as we are always using a pair of separators the length of a[] must be odd
-                    if (a.Length % 2 == 0)
-                        throw new ArgumentException("Number of separators is not an even number.");
-                    // create new string and replace all vars (on odd indices)
-                    s = "";
-                    for (int i = 0; i < a.Length; i++)
+                    if (s[i] == VarSeparator)
                     {
-                        if (i % 2 == 0)
+                        // try a supported var identifier first
+                        int end = s.IndexOf(VarSeparator, i + 1);
+                        object o;
+                        if ((end > i + 1) && this.TryGetValue(s.Substring(i + 1, end - i - 1).ToUpper(), out o))
                         {
-                            // cannot be not a var on that position
-                            s = s + a[i];
-                        }
-                        else
-                        {
-                            // var identifier: upper the string and try to convert
-                            a[i] = a[i].ToUpper();
-                            object o;
-                            if (this.TryGetValue(a[i], out o))
-                            {
-                                // convert floating points with invariant culture info
-                                if (o.GetType() == typeof(double))
-                                    s = s + ((double)o).ToString(CultureInfo.InvariantCulture);
-                                else if (o.GetType() == typeof(float))
-                                    s = s + ((float)o).ToString(CultureInfo.InvariantCulture);
-                                else
-                                    s = s + o.ToString();
-                            }
+                            // convert floating points with invariant culture info
+                            if (o.GetType() == typeof(double))
+                                sb.Append(((double)o).ToString(CultureInfo.InvariantCulture));
+                            else if (o.GetType() == typeof(float))
+                                sb.Append(((float)o).ToString(CultureInfo.InvariantCulture));
                             else
-                            {
-                                throw new ArgumentException("Var identifier not found: " + a[i]);
-                            }
+                                sb.Append(o.ToString());
+                            i = end + 1;
+                            continue;
+                        }
+                        // keep a percent escape as one unit
+                        if ((i + 2 < s.Length) && Uri.IsHexDigit(s[i + 1]) && Uri.IsHexDigit(s[i + 2]))
+                        {
+                            sb.Append(s, i, 3);
+                            i += 3;
+                            continue;
                         }
                     }
+                    sb.Append(s[i]);
+                    i++;
                 }
-                catch (Exception ex)
-                {
-                    // throw an excecption 
-                    throw new ArgumentException("Error while parsing string for variables [" + ex.Message + "]: " + s);
-                }
+                s = sb.ToString();
             }
             return s;
         }

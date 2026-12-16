@@ -727,11 +727,12 @@ namespace AirScout.Aircrafts
         public AircraftTypeDesignator AircraftTypeFindByICAO(string icao)
         {
             // returs entry by search string, latest entry if more than one entry found
+            // entries with a non-empty IATA key (reference data) rank above blank-IATA entries added from plane feeds
             if (String.IsNullOrEmpty(icao))
                 return null;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "SELECT * FROM " + AircraftTypeDesignator.TableName + " WHERE ICAO = '" + icao + "' ORDER BY Lastupdated DESC LIMIT 1";
+                db.DBCommand.CommandText = "SELECT * FROM " + AircraftTypeDesignator.TableName + " WHERE ICAO = '" + icao + "' ORDER BY CASE WHEN IFNULL(IATA, '') = '' THEN 1 ELSE 0 END ASC, Lastupdated DESC LIMIT 1";
                 db.DBCommand.Parameters.Clear();
                 try
                 {
@@ -2473,6 +2474,72 @@ namespace AirScout.Aircrafts
 
         }
 
+        private static double[] PathNVector(double lat, double lon)
+        {
+            // unit vector of a point on the sphere
+            double la = lat / 180.0 * Math.PI;
+            double lo = lon / 180.0 * Math.PI;
+            return new double[] { Math.Cos(la) * Math.Cos(lo), Math.Cos(la) * Math.Sin(lo), Math.Sin(la) };
+        }
+
+        private static double[] PathCross(double[] u, double[] v)
+        {
+            return new double[] { u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
+        }
+
+        private static double PathDot(double[] u, double[] v)
+        {
+            return u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        }
+
+        private static double PathAngle(double[] u, double[] v)
+        {
+            // angle between two vectors [rad]
+            double[] c = PathCross(u, v);
+            return Math.Atan2(Math.Sqrt(PathDot(c, c)), PathDot(u, v));
+        }
+
+        // returns the nearest point of the finite path arc (minor arc between both stations) to a given position
+        // uses the perpendicular foot when it lies on the arc, otherwise the nearer station
+        // QRB of the result is the lateral distance of the position to the finite path
+        public IntersectionPoint GetPathProximityPoint(PropagationPathDesignator ppath, double lat, double lon)
+        {
+            if (ppath == null)
+                return null;
+            double[] a = PathNVector(ppath.Lat1, ppath.Lon1);
+            double[] b = PathNVector(ppath.Lat2, ppath.Lon2);
+            double[] p = PathNVector(lat, lon);
+            double[] foot = null;
+            double[] n = PathCross(a, b);
+            double nlen = Math.Sqrt(PathDot(n, n));
+            // coincident (or antipodal) stations are handled as a point
+            if (nlen > 1e-12)
+            {
+                n = new double[] { n[0] / nlen, n[1] / nlen, n[2] / nlen };
+                double pn = PathDot(p, n);
+                double[] f = new double[] { p[0] - pn * n[0], p[1] - pn * n[1], p[2] - pn * n[2] };
+                double flen = Math.Sqrt(PathDot(f, f));
+                if (flen > 1e-12)
+                {
+                    f = new double[] { f[0] / flen, f[1] / flen, f[2] / flen };
+                    // foot is on the minor arc if the angular distances to both stations add up to the station separation
+                    if (PathAngle(a, f) + PathAngle(f, b) - PathAngle(a, b) <= 1e-9)
+                        foot = f;
+                }
+            }
+            if (foot == null)
+                foot = (PathAngle(p, a) <= PathAngle(p, b)) ? a : b;
+            double footlat = Math.Atan2(foot[2], Math.Sqrt(foot[0] * foot[0] + foot[1] * foot[1])) / Math.PI * 180.0;
+            double footlon = Math.Atan2(foot[1], foot[0]) / Math.PI * 180.0;
+            // get the minimum altitude a plane must have at the proximity point (same as PropagationPath.GetIntersectionPoint)
+            double dist1 = LatLon.Distance(ppath.Lat1, ppath.Lon1, footlat, footlon);
+            double dist2 = LatLon.Distance(ppath.Lat2, ppath.Lon2, footlat, footlon);
+            double eps1_min = Math.Max(ppath.Eps1_Min, ppath.LocalObstruction);
+            double min_H = Math.Max(ScoutBase.Core.Propagation.HeightFromEpsilon(ppath.h1, dist1, eps1_min, ppath.Radius), ScoutBase.Core.Propagation.HeightFromEpsilon(ppath.h2, dist2, ppath.Eps2_Min, ppath.Radius));
+            double qrb = LatLon.Distance(footlat, footlon, lat, lon);
+            return new IntersectionPoint(footlat, footlon, qrb, min_H, dist1, dist2);
+        }
+
         // selects all planes from a list which are in range of the midpoint of a given propagation path
         public List<PlaneInfo> GetNearestPlanes(DateTime at, PropagationPathDesignator ppath, List<PlaneInfo> planes, double maxradius, double maxdist, double maxalt, double maxdelta)
         {
@@ -2500,8 +2567,29 @@ namespace AirScout.Aircrafts
                     PlaneInfo plane;
                     try
                     {
+                        // skip observations from the future, they are not eligible at the analysis time
+                        if (info.Time > at)
+                            continue;
+
+                        // clone object, caller's input stays unchanged
+                        plane = new PlaneInfo(info.Time, info.Call, info.Reg, info.Hex, info.Lat, info.Lon, info.Track, info.Alt, info.Speed, info.Type, info.Manufacturer, info.Model, info.Category);
+                        //estimate new position
+                        // change speed to km/h
+                        double speed = info.Speed_kmh;
+                        // calculate distance after timespan
+                        double di = speed * (at - info.Time).TotalHours;
+                        // estimate new position of the snapshot at the analysis time
+                        // an already aligned snapshot is not moved
+                        LatLon.GPoint newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, di);
+                        // transport the course along the great circle to the new position
+                        if (di != 0)
+                            plane.Track = (LatLon.Bearing(newpos.Lat, newpos.Lon, info.Lat, info.Lon) + 180.0) % 360.0;
+                        plane.Lat = newpos.Lat;
+                        plane.Lon = newpos.Lon;
+                        plane.Time = at;
+
                         // skip if plane is out of range
-                        double dist = LatLon.Distance(midlat, midlon, info.Lat, info.Lon);
+                        double dist = LatLon.Distance(midlat, midlon, plane.Lat, plane.Lon);
 /*
                         sw.WriteLine(info.Time.ToString() + ";" +
                             info.Hex + ";" +
@@ -2516,65 +2604,49 @@ namespace AirScout.Aircrafts
                         if (dist > maxradius)
                             continue;
 
-                        // clone object
-                        plane = new PlaneInfo(info.Time, info.Call, info.Reg, info.Hex, info.Lat, info.Lon, info.Track, info.Alt, info.Speed, info.Type, info.Manufacturer, info.Model, info.Category);
-                        //estimate new position
-                        // change speed to km/h
-                        double speed = info.Speed_kmh;
-                        // calculate distance after timespan
-                        double di = speed * (at - info.Time).TotalHours;
-                        // estimate new position 
-                        LatLon.GPoint newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, di);
-                        info.Lat = newpos.Lat;
-                        info.Lon = newpos.Lon;
-                        info.Time = at;
-
                         // Test!!!
                         if (info.Call.StartsWith("xxx"))
                         {
                             int k = 3;
                         }
 
-                        // calculate four possible intersections
-                        // i1 -->       plane heading
-                        // i2 -->       plane heading +90°
-                        // i3 -->       plane heading - 90°
-                        // i4 -->       opposite plane heading
-                        // imin -->     intpoint with shortest distance
-
-                        IntersectionPoint imin = null;
+                        // proximity point --> nearest point on the finite path arc (lateral distance)
+                        // forward crossing --> genuine crossing of the plane's forward track with the finite path arc
+                        //                      within half the path length (directed along-track distance, used for ETA and alarms)
+                        IntersectionPoint iprox = GetPathProximityPoint(ppath, plane.Lat, plane.Lon);
                         IntersectionPoint i1 = null;
-                        IntersectionPoint i2 = null;
-                        IntersectionPoint i3 = null;
-                        IntersectionPoint i4 = null;
-                        Stopwatch st = new Stopwatch();
-                        i1 = ppath.GetIntersectionPoint(plane.Lat, plane.Lon, plane.Track, 0);
-                        i2 = ppath.GetIntersectionPoint(plane.Lat, plane.Lon, ppath.Bearing12 - 90, 0);
-                        // calculate right opposite direction only if no left intersection was found
-                        if (i2 == null)
-                            i3 = ppath.GetIntersectionPoint(plane.Lat, plane.Lon, ppath.Bearing12 + 90, 0);
-                        // calcalute opposite direction only if no forward intersection was found
-                        if (i1 == null)
-                            i4 = ppath.GetIntersectionPoint(plane.Lat, plane.Lon, plane.Track - 180, 0);
-                        // find the minimum distance first
-                        if (i1 != null)
-                            imin = i1;
-                        if ((i2 != null) && ((imin == null) || (i2.QRB < imin.QRB)))
-                            imin = i2;
-                        if ((i3 != null) && ((imin == null) || (i3.QRB < imin.QRB)))
-                            imin = i3;
-                        if ((i4 != null) && ((imin == null) || (i4.QRB < imin.QRB)))
-                            imin = i4;
+                        if (plane.Speed > 0)
+                        {
+                            i1 = ppath.GetIntersectionPoint(plane.Lat, plane.Lon, plane.Track, 0);
+                            // check minor arc membership: distances to both stations must add up to the path length
+                            if ((i1 != null) && (i1.Dist1 + i1.Dist2 - ppath.Distance > 1e-6))
+                                i1 = null;
+                            // check direction: crossing must be ahead of the plane
+                            if ((i1 != null) && (i1.QRB > 0))
+                            {
+                                double cdiff = Math.Abs(LatLon.Bearing(plane.Lat, plane.Lon, i1.Lat, i1.Lon) - plane.Track) % 360.0;
+                                if (cdiff > 180)
+                                    cdiff = 360 - cdiff;
+                                if (cdiff >= 90)
+                                    i1 = null;
+                            }
+                        }
+                        plane.ForwardDist = (i1 != null) ? i1.QRB : double.NaN;
                         // check hot planes which are very near the path first
-                        if ((imin != null) && (imin.QRB <= maxdist) && (imin.Dist1 <= ppath.Distance))
+                        // band cutoff is inclusive
+                        if ((iprox != null) && (iprox.QRB <= maxdist))
                         {
                             // plane is near path
-                            // use the minimum qrb info
-                            plane.IntPoint = new LatLon.GPoint(imin.Lat, imin.Lon);
-                            plane.IntQRB = imin.QRB;
-                            plane.AltDiff = plane.Alt_m - imin.Min_H;
-                            double c1 = LatLon.Bearing(plane.IntPoint.Lat, plane.IntPoint.Lon, ppath.Lat2, ppath.Lon2);
+                            // use the proximity point info
+                            plane.IntPoint = new LatLon.GPoint(iprox.Lat, iprox.Lon);
+                            plane.IntQRB = iprox.QRB;
+                            plane.AltDiff = plane.Alt_m - iprox.Min_H;
+                            // use the local tangents at the forward crossing if any, otherwise at the proximity point
+                            IntersectionPoint ia = (i1 != null) ? i1 : iprox;
+                            double c1 = LatLon.Bearing(ia.Lat, ia.Lon, ppath.Lat2, ppath.Lon2);
                             double c2 = plane.Track;
+                            if ((i1 != null) && (i1.QRB > 0))
+                                c2 = (LatLon.Bearing(i1.Lat, i1.Lon, plane.Lat, plane.Lon) + 180.0) % 360.0;
                             double ca = c1 - c2;
                             if (ca < 0)
                                 ca = ca + 360;
@@ -2582,17 +2654,17 @@ namespace AirScout.Aircrafts
                                 ca = 360 - ca;
                             // save in rad 
                             plane.Angle = ca / 180.0 * Math.PI;
-                            plane.Eps1 = Propagation.EpsilonFromHeights(ppath.h1, imin.Dist1, plane.Alt_m, ppath.Radius);
-                            plane.Eps2 = Propagation.EpsilonFromHeights(ppath.h2, imin.Dist2, plane.Alt_m, ppath.Radius);
-                            plane.Theta1 = Propagation.ThetaFromHeights(ppath.h1, imin.Dist1, plane.Alt_m, ppath.Radius);
-                            plane.Theta2 = Propagation.ThetaFromHeights(ppath.h2, imin.Dist2, plane.Alt_m, ppath.Radius);
-                            plane.Squint = Math.Abs(Propagation.ThetaFromHeights(ppath.h1, imin.Dist1, plane.Alt_m, ppath.Radius) - Propagation.ThetaFromHeights(ppath.h2, imin.Dist2, plane.Alt_m, ppath.Radius));
+                            plane.Eps1 = Propagation.EpsilonFromHeights(ppath.h1, iprox.Dist1, plane.Alt_m, ppath.Radius);
+                            plane.Eps2 = Propagation.EpsilonFromHeights(ppath.h2, iprox.Dist2, plane.Alt_m, ppath.Radius);
+                            plane.Theta1 = Propagation.ThetaFromHeights(ppath.h1, iprox.Dist1, plane.Alt_m, ppath.Radius);
+                            plane.Theta2 = Propagation.ThetaFromHeights(ppath.h2, iprox.Dist2, plane.Alt_m, ppath.Radius);
+                            plane.Squint = Math.Abs(Propagation.ThetaFromHeights(ppath.h1, iprox.Dist1, plane.Alt_m, ppath.Radius) - Propagation.ThetaFromHeights(ppath.h2, iprox.Dist2, plane.Alt_m, ppath.Radius));
                             if (plane.AltDiff > 0)
                             {
                                 // plane is high enough
                                 plane.Potential = 100;
                             }
-                            else if ((imin.Min_H <= maxalt) && (plane.AltDiff > maxdelta))
+                            else if ((iprox.Min_H <= maxalt) && (plane.AltDiff > -maxdelta))
                             {
                                 // plane is not high enough yet but might be in the future
                                 plane.Potential = 50;
@@ -2606,15 +2678,19 @@ namespace AirScout.Aircrafts
                         }
                         else
                         {
-                            // plane is far from path --> check only intersection i1 = planes moves towards path
-                            if ((i1 != null) && (i1.Min_H <= maxalt) && (i1.Dist1 <= ppath.Distance))
+                            // plane is far from path --> check only forward crossing i1 = planes moves towards path
+                            if ((i1 != null) && (i1.Min_H <= maxalt))
                             {
                                 plane.IntPoint = new LatLon.GPoint(i1.Lat, i1.Lon);
-                                plane.IntQRB = i1.QRB;
+                                // IntQRB is always the lateral distance to the path, the forward distance is in ForwardDist
+                                plane.IntQRB = (iprox != null) ? iprox.QRB : i1.QRB;
                                 plane.AltDiff = plane.Alt_m - i1.Min_H;
                                 plane.Eps1 = Propagation.EpsilonFromHeights(ppath.h1, i1.Dist1, plane.Alt_m, ppath.Radius);
                                 plane.Eps2 = Propagation.EpsilonFromHeights(ppath.h2, i1.Dist2, plane.Alt_m, ppath.Radius);
-                                plane.Squint = Math.Abs(Propagation.ThetaFromHeights(ppath.h1, imin.Dist1, plane.Alt_m, ppath.Radius) - Propagation.ThetaFromHeights(ppath.h2, imin.Dist2, plane.Alt_m, ppath.Radius));
+                                // use the forward crossing point i1 for theta and squint, the same point as displayed
+                                plane.Theta1 = Propagation.ThetaFromHeights(ppath.h1, i1.Dist1, plane.Alt_m, ppath.Radius);
+                                plane.Theta2 = Propagation.ThetaFromHeights(ppath.h2, i1.Dist2, plane.Alt_m, ppath.Radius);
+                                plane.Squint = Math.Abs(plane.Theta1 - plane.Theta2);
                                 if (plane.AltDiff > 0)
                                 {
                                     // plane wil cross path in a suitable altitude

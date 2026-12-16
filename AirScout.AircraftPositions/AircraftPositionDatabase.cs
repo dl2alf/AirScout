@@ -135,6 +135,25 @@ namespace AirScout.AircraftPositions
             return 0;
         }
 
+        public double AircraftPositionGetOccupiedSize()
+        {
+            // returns the size of the occupied database pages in MB (page count minus free pages)
+            // in contrast to the file size this metric shrinks immediately when entries are deleted
+            try
+            {
+                object pagecount = db.ExecuteScalar("PRAGMA page_count");
+                object freelistcount = db.ExecuteScalar("PRAGMA freelist_count");
+                object pagesize = db.ExecuteScalar("PRAGMA page_size");
+                if (IsValid(pagecount) && IsValid(freelistcount) && IsValid(pagesize))
+                    return (double)(Convert.ToInt64(pagecount) - Convert.ToInt64(freelistcount)) * (double)Convert.ToInt64(pagesize) / 1024.0 / 1024.0;
+            }
+            catch (Exception ex)
+            {
+                Log.WriteMessage(ex.ToString(), LogLevel.Error);
+            }
+            return -1;
+        }
+
         public bool AircraftPositionExists(string hex, DateTime lastupdated)
         {
             AircraftPositionDesignator ap = new AircraftPositionDesignator(hex, lastupdated);
@@ -323,6 +342,34 @@ namespace AirScout.AircraftPositions
                     lock (db.DBCommand)
                     {
                         db.DBCommand.CommandText = "DELETE FROM " + AircraftPositionDesignator.TableName + " WHERE rowid IN (SELECT rowid FROM AircraftPositions ORDER BY rowid ASC LIMIT " + count.ToString() + ")";
+                        db.DBCommand.Parameters.Clear();
+                        i = db.ExecuteNonQuery(db.DBCommand);
+                    }
+                    db.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.WriteMessage(ex.ToString(), LogLevel.Error);
+            }
+            return i;
+        }
+
+        public int AircraftPositionBulkDeleteOldest(int count)
+        {
+            // deletes the n oldest entries from data table sorted by timestamp
+            // ties of equal timestamps are broken deterministically by hex
+            int i = 0;
+            if (count <= 0)
+                return i;
+            try
+            {
+                lock (db)
+                {
+                    db.BeginTransaction();
+                    lock (db.DBCommand)
+                    {
+                        db.DBCommand.CommandText = "DELETE FROM " + AircraftPositionDesignator.TableName + " WHERE rowid IN (SELECT rowid FROM AircraftPositions ORDER BY LastUpdated ASC, Hex ASC LIMIT " + count.ToString() + ")";
                         db.DBCommand.Parameters.Clear();
                         i = db.ExecuteNonQuery(db.DBCommand);
                     }

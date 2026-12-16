@@ -92,7 +92,8 @@ namespace AirScout.PlaneFeeds
                             try
                             {
                                 Status = STATUS.OK;
-                                int interval = Arguments.Interval;
+                                // floor the polling interval at 1 s so a zero interval cannot hammer the feed
+                                int interval = Math.Max(1, Arguments.Interval);
                                 // build arguments
                                 PlaneFeedPluginArgs feedargs = new PlaneFeedPluginArgs();
                                 feedargs.AppDirectory = Arguments.AppDirectory;
@@ -328,27 +329,32 @@ namespace AirScout.PlaneFeeds
                                                     plane.Type = "[unknown]";
                                                     plane.Model = "[unknown]";
                                                     plane.Manufacturer = "[unknown]";
-                                                    plane.Category = PLANECATEGORY.NONE;
+                                                    // keep the wake category reported by the feed (emitter category), if any
                                                 }
                                             }
                                             // try to recover type info from database if check fails or unknown
                                             if (!PlaneInfoChecker.Check_Manufacturer(plane.Manufacturer) || !PlaneInfoChecker.Check_Model(plane.Model) ||
-                                                (plane.Manufacturer == "[unkonwn]") || (plane.Model == "[unknown]"))
+                                                (plane.Manufacturer == "[unknown]") || (plane.Model == "[unknown]"))
                                             {
                                                 AircraftTypeDesignator td = AircraftData.Database.AircraftTypeFindByICAO(plane.Type);
                                                 if (td != null)
                                                 {
                                                     plane.Manufacturer = td.Manufacturer;
                                                     plane.Model = td.Model;
-                                                    plane.Category = td.Category;
+                                                    // prefer a known canonical category, otherwise keep the emitter category
+                                                    if (td.Category != PLANECATEGORY.NONE)
+                                                        plane.Category = td.Category;
                                                 }
                                                 else
                                                 {
                                                     plane.Manufacturer = "[unknown]";
                                                     plane.Model = "[unknown]";
-                                                    plane.Category = PLANECATEGORY.NONE;
+                                                    // keep the wake category reported by the feed (emitter category), if any
                                                 }
                                             }
+                                            // do correction of A380 as "SuperHeavy" is not supported by the emitter categories (applied last)
+                                            if (plane.Type == "A388")
+                                                plane.Category = PLANECATEGORY.SUPERHEAVY;
                                             // remove manufacturer info if part of model description
                                             if (plane.Model.StartsWith(plane.Manufacturer))
                                                 plane.Model = plane.Model.Remove(0, plane.Manufacturer.Length).Trim();
@@ -363,7 +369,8 @@ namespace AirScout.PlaneFeeds
                                                     lastplane = null;
                                                 estplane = PlanePositions.Get(plane.Hex, plane.Time, 5);
                                             }
-                                            if (Arguments.ExtendedPlausibilityCheck_Enable && (lastplane != null) && (estplane != null))
+                                            // compare only forward in time: an older or equal-time report has no positive elapsed time
+                                            if (Arguments.ExtendedPlausibilityCheck_Enable && (lastplane != null) && (estplane != null) && (plane.Time > lastplane.Time))
                                             {
                                                 // estimate the track value from location change
                                                 track = LatLon.Bearing(lastplane.Lat, lastplane.Lon, plane.Lat, plane.Lon);
@@ -372,7 +379,11 @@ namespace AirScout.PlaneFeeds
                                                 dist = LatLon.Distance(estplane.Lat, estplane.Lon, plane.Lat, plane.Lon);
 
                                                 // Check track
-                                                if (Math.Abs(((track <= 180) ? track : 360 - track) - ((plane.Track <= 180) ? plane.Track : 360 - plane.Track)) > 45)
+                                                // use the shortest angular separation modulo 360°, skip it for a zero-displacement update (no defined bearing)
+                                                double trackdiff = Math.Abs(track - plane.Track) % 360;
+                                                if (trackdiff > 180)
+                                                    trackdiff = 360 - trackdiff;
+                                                if (((lastplane.Lat != plane.Lat) || (lastplane.Lon != plane.Lon)) && (trackdiff > 45))
                                                 {
 
                                                     plane.Track = track;
@@ -492,12 +503,21 @@ namespace AirScout.PlaneFeeds
                                                 return;
                                         }
                                         // update local cache
-                                        this.PlanePositions.BulkInsertOrUpdateIfNewer(planes);
-                                        // report planes to main program
-                                        this.ReportProgress((int)PROGRESS.PLANES, planes);
+                                        // admit candidates in timestamp order (the first equal-time sample wins) and keep the actual winners
+                                        PlaneInfoList winners = new PlaneInfoList();
+                                        lock (this.PlanePositions)
+                                        {
+                                            foreach (PlaneInfo candidate in planes.OrderBy(p => p.Time))
+                                            {
+                                                if (this.PlanePositions.InsertOrUpdateIfNewer(candidate) > 0)
+                                                    winners.Add(candidate);
+                                            }
+                                        }
+                                        // report planes to main program (winners only, older reports must not roll back the live list)
+                                        this.ReportProgress((int)PROGRESS.PLANES, winners);
                                         // update global database
-                                        AircraftData.Database.PlaneInfoBulkInsertOrUpdateIfNewer(this, planes);
-                                        // update position database if enabled
+                                        AircraftData.Database.PlaneInfoBulkInsertOrUpdateIfNewer(this, winners);
+                                        // update position database if enabled (otherwise valid older reports stay eligible for history)
                                         if (Arguments.KeepHistory)
                                             AircraftPositionData.Database.PlaneInfoBulkInsertOrUpdateIfNewer(planes);
                                         st.Stop();
@@ -571,6 +591,13 @@ namespace AirScout.PlaneFeeds
                                 this.ReportProgress((int)PROGRESS.ERROR, "Plane Feed Execption: " + ex.Message);
                                 Log.WriteMessage(ex.ToString(), LogLevel.Error);
                                 Console.WriteLine("Plane Feed Execption: " + ex.ToString(), LogLevel.Error);
+                                // wait at least the (floored) interval before retrying the start procedure
+                                int i = 0;
+                                while (!CancellationPending && (i < Math.Max(1, Arguments.Interval)))
+                                {
+                                    Thread.Sleep(1000);
+                                    i++;
+                                }
                             }
                         }
                         while (!this.CancellationPending);

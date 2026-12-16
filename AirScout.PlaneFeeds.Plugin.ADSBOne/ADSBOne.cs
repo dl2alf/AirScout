@@ -546,7 +546,20 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBOne
                         plane.Lon = (ac.Longitude == null) ? double.NaN : (double)ac.Longitude;
                         try
                         {
-                            plane.Alt = (ac.Altitude == null) ? int.MinValue : System.Convert.ToInt32(ac.Altitude);
+                            double alt;
+                            if (ac.Altitude == null)
+                                plane.Alt = int.MinValue;
+                            else if (ac.Altitude.Trim() == "ground")
+                            {
+                                // explicit ground report: mark as ground, no altitude available
+                                plane.Ground = true;
+                                plane.Alt = int.MinValue;
+                            }
+                            else if (double.TryParse(ac.Altitude, NumberStyles.Float, CultureInfo.InvariantCulture, out alt))
+                                plane.Alt = System.Convert.ToInt32(alt);
+                            else
+                                // malformed altitude: unavailable, not zero
+                                plane.Alt = int.MinValue;
                         }
                         catch (Exception ex)
                         {
@@ -563,6 +576,10 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBOne
                         // get position timestamp
                         if (ac.SeenPosition != null)
                         {
+                            // position age must be a finite, nonnegative elapsed time
+                            double age = (double)ac.SeenPosition;
+                            if (double.IsNaN(age) || double.IsInfinity(age) || (age < 0))
+                                continue;
                             plane.Time = filetime.AddSeconds(-(double)ac.SeenPosition);
                         }
                         else
