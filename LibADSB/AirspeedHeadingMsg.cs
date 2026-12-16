@@ -177,9 +177,11 @@ namespace LibADSB
 		    heading = (int)(((msg[1]&0x3)<<8 | msg[2]&0xFF) * 360.0/1024.0);
 		
 		    true_airspeed = (msg[3]&0x80)>0;
+		    airspeed_available = true;
 		    airspeed = (short) (((msg[3]&0x7F)<<3 | msg[4]>>5&0x07)-1);
 		    if (airspeed == -1) airspeed_available = false;
-		    if (subtype == 2) airspeed<<=2;
+		    // supersonic is subtype 4 for airspeed messages
+		    if (subtype == 4) airspeed<<=2;
 
 		    vertical_source = (msg[4]&0x10)>0;
 		    vertical_rate_down = (msg[4]&0x08)>0;

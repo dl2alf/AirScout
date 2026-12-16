@@ -291,10 +291,8 @@ namespace LibADSB
                 adsbinfos.Add(icao24, info);
             }
             // add information
-            if (heading.HasValidAirspeed)
-                info.Speed = heading.Airspeed;
-            if (heading.HasValidHeading)
-                info.Heading = heading.Heading;
+            // airspeed and (magnetic) heading must not replace the ground speed and true ground track
+            // used for position prediction --> only ground velocity messages update Speed and Heading
             if (heading.HasGeoMinusBaro)
                 info.GeoMinusBaro = heading.GeoMinusBaro;
             else
