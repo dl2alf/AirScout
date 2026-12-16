@@ -194,7 +194,8 @@ namespace AirScout.Aircrafts
                 (speed > 0) && (speed <= 700))
             {
                 // change speed to km/h
-                speed_kmh = UnitConverter.kts_kmh(speed);
+                // integrate the linear speed ramp: use the mean of initial and terminal speed over the timespan
+                speed_kmh = UnitConverter.kts_kmh((plane.Speed + speed) / 2);
                 // calculate distance after timespan
                 dist = speed_kmh * (at - info.Time).TotalHours;
                 // estimate new position 
@@ -339,7 +340,9 @@ namespace AirScout.Aircrafts
 
                     // --> estimate new position using speed and track
                     // change speed to km/h
-                    double speed = info.Speed_kmh;
+                    // integrate the linear speed ramp: use the mean of initial and terminal speed over the timespan
+                    // (info.Speed equals plane.Speed when no extrapolated speed was accepted)
+                    double speed = UnitConverter.kts_kmh((plane.Speed + info.Speed) / 2);
                     // calculate distance after timespan
                     double dist = speed * (at - info.Time).TotalHours;
                     // estimate new position 
