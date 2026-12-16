@@ -470,7 +470,9 @@ namespace AirScout.PlaneFeeds.Plugin.OpenSky
                             // get hex first
                             plane.Hex = ReadPropertyString(ac, 0).ToUpper().Trim();
                             // get callsign
-                            plane.Call = ReadPropertyString(ac, 1).ToUpperInvariant().Trim();
+                            // a null callsign (no identification transmitted yet) maps to an empty identifier
+                            string call = ReadPropertyString(ac, 1);
+                            plane.Call = (call != null) ? call.ToUpperInvariant().Trim() : "";
                             // get position
                             plane.Lon = ReadPropertyDouble(ac, 5);
                             plane.Lat = ReadPropertyDouble(ac, 6);
