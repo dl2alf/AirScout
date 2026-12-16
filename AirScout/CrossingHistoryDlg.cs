@@ -137,12 +137,17 @@ namespace AirScout
             // pre-select nearest positions only
             bw_History.ReportProgress(0, "Pre-selecting nearest positions...");
             LatLon.GPoint midpoint = PPath.GetMidPoint();
-            double maxdist = PPath.Distance / 2;
+            // coarse pre-filter only: the configured midpoint radius is applied to the forecast positions at each step (GetNearestPlanes)
+            // use the configured radius (< 0 = unlimited, 0 = half path length) widened by the distance a report can travel during one TTL
+            double maxradius = Properties.Settings.Default.Planes_Filter_Max_Circumcircle;
+            if (maxradius == 0)
+                maxradius = PPath.Distance / 2;
             // include one TTL before From (pre-roll for the first evaluation step)
             DateTime preselectfrom = From.AddMinutes(-Properties.Settings.Default.Planes_Position_TTL);
             foreach (PlaneInfo info in AllPositions)
             {
-                if ((info.Time >= preselectfrom) && (info.Time <= To) && (LatLon.Distance(info.Lat, info.Lon, midpoint.Lat, midpoint.Lon) <= maxdist))
+                double maxdist = maxradius + UnitConverter.kts_kmh(Math.Max(info.Speed, 800)) * Properties.Settings.Default.Planes_Position_TTL / 60.0;
+                if ((info.Time >= preselectfrom) && (info.Time <= To) && ((maxradius < 0) || (LatLon.Distance(info.Lat, info.Lon, midpoint.Lat, midpoint.Lon) <= maxdist)))
                 {
                     lock (NearestPositions)
                     {
