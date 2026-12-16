@@ -249,11 +249,15 @@ namespace AirScout.CAT
                 case OMNIRIGSTATUS.ST_NOTCONFIGURED: return RIGSTATUS.NORIG;
                 case OMNIRIGSTATUS.ST_DISABLED: return RIGSTATUS.NORIG;
                 case OMNIRIGSTATUS.ST_NOTRESPONDING: return RIGSTATUS.OFFLINE;
+                case OMNIRIGSTATUS.ST_ONLINE: break;
+                // unknown status value --> do not report the rig as online
+                default: return RIGSTATUS.OFFLINE;
             }
 
             // rig is online
             // check for rig capabilities here
-            if (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_A)
+            // all Doppler strategies (A..D) need split operation
+            if ((DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_A) || (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_B) || (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_C) || (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_D))
             {
                 // rig must support at least split operation
                 if ((!rig.IsParamReadable(OMNIRIGPARAM.PM_SPLITOFF)) ||
@@ -839,13 +843,13 @@ namespace AirScout.CAT
             if ((OMNIRIGPARAM)rig.Split == OMNIRIGPARAM.PM_SPLITOFF)
             {
                 // check if pmFreq is writeable --> set Freq
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQ))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQ))
                 {
                     rig.Freq = (int)rx;
                     return true;
                 }
                 // check if pmFreqA is writeable --> set FreqA instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQA))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQA))
                 {
                     rig.FreqA = (int)rx;
                     return true;
@@ -854,7 +858,7 @@ namespace AirScout.CAT
             else
             {
                 // check if pmFreqA is writeable --> set FreqA instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQA))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQA))
                 {
                     rig.FreqA = (int)rx;
                     return true;
@@ -910,13 +914,13 @@ namespace AirScout.CAT
             if ((OMNIRIGPARAM)rig.Split == OMNIRIGPARAM.PM_SPLITOFF)
             {
                 // check if pmFreq is writeable --> set Freq
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQ))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQ))
                 {
                     rig.Freq = (int)tx;
                     return true;
                 }
                 // check if pmFreqA is writeable --> set FreqA instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQA))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQA))
                 {
                     rig.FreqA = (int)tx;
                     return true;
@@ -925,7 +929,7 @@ namespace AirScout.CAT
             else
             {
                 // check if pmFreqB is writeable --> set FreqB instead
-                if (rig.IsWritable(OMNIRIGPARAM.PM_FREQB))
+                if (rig.IsParamWriteable(OMNIRIGPARAM.PM_FREQB))
                 {
                     rig.FreqB = (int)tx;
                     return true;
@@ -1302,7 +1306,11 @@ namespace AirScout.CAT
             if (SaveTxFrequency > 0)
                 SetTxFrequency(SaveTxFrequency);
 
-            SetSimplexMode(SaveRxFrequency, SaveRigMode);
+            // restore split mode if the rig was in split before entering Doppler tracking
+            if ((SaveRigSplit == RIGSPLIT.SPLITON) && (SaveTxFrequency > 0))
+                SetSplitMode(SaveRxFrequency, SaveTxFrequency, SaveRigMode);
+            else
+                SetSimplexMode(SaveRxFrequency, SaveRigMode);
 
             return true;
         }

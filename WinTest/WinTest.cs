@@ -31,6 +31,8 @@ namespace WinTest
         public string Extra;
         public byte Checksum;
         public bool HasChecksum;
+        // true if the trailing byte is a checksum (bit 7 set) but does not match the message
+        public bool ChecksumError;
 
         public wtMessage(byte[] bytes)
         {
@@ -41,6 +43,7 @@ namespace WinTest
             Extra = "";
             Checksum = 0;
             HasChecksum = false;
+            ChecksumError = false;
             this.FromBytes(bytes);
         }
 
@@ -53,6 +56,7 @@ namespace WinTest
             Extra = "";
             Checksum = 0;
             HasChecksum = false;
+            ChecksumError = false;
         }
 
         public wtMessage(WTMESSAGES MSG, string src, string dst, string data, string extra)
@@ -64,6 +68,7 @@ namespace WinTest
             Extra = extra;
             Checksum = 0;
             HasChecksum = false;
+            ChecksumError = false;
         }
 
         public void FromBytes(byte[] bytes)
@@ -100,6 +105,10 @@ namespace WinTest
                 HasChecksum = true;
             else
                 HasChecksum = false;
+            // a trailing byte with bit 7 set is a checksum and must match exactly (raw byte, no bit 7 mask)
+            // a trailing byte below 0x80 marks a message without checksum (e.g. KST4Contest), which is accepted
+            byte last = bytes[bytes.Length - 1];
+            ChecksumError = ((last & 0x80) != 0) && (last != sum);
             }
 
         public byte[] ToBytes()

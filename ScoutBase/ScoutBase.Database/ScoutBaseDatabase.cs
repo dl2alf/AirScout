@@ -9,6 +9,22 @@ using ScoutBase.Core;
 
 namespace ScoutBase.Database
 {
+    /// <summary>
+    /// Raised when a database file carries a schema version (PRAGMA user_version) newer than this build supports.
+    /// </summary>
+    public class DatabaseSchemaAheadException : Exception
+    {
+        public int ActualVersion { get; private set; }
+        public int SupportedVersion { get; private set; }
+
+        public DatabaseSchemaAheadException(string name, int actualversion, int supportedversion)
+            : base("Database " + name + " has schema version " + actualversion.ToString() + ", this version of AirScout supports up to version " + supportedversion.ToString() + ".")
+        {
+            ActualVersion = actualversion;
+            SupportedVersion = supportedversion;
+        }
+    }
+
     public class ScoutBaseDatabase
     {
         protected System.Data.SQLite.SQLiteDatabase db;
@@ -52,6 +68,9 @@ namespace ScoutBase.Database
                 }
                 // get version info
                 int v = db.GetUserVersion();
+                // reject a schema newer than supported before any application changes (pragmas, migrations, writes)
+                if (v > UserVersion)
+                    throw new DatabaseSchemaAheadException(name, v, UserVersion);
                 // do upgrade stuff here
             }
             catch (Exception ex)

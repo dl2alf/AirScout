@@ -213,6 +213,10 @@ namespace AirScout
             short elv = ElevationData.Database.ElvMissingFlag;
             // try to get elevation data from distinct elevation model
             // start with detailed one
+            if (Properties.Settings.Default.Elevation_ASTER1_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
+                elv = ElevationData.Database[lat, lon, ELEVATIONMODEL.ASTER1, false];
+            if (Properties.Settings.Default.Elevation_ASTER3_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
+                elv = ElevationData.Database[lat, lon, ELEVATIONMODEL.ASTER3, false];
             if (Properties.Settings.Default.Elevation_SRTM1_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
                 elv = ElevationData.Database[lat, lon, ELEVATIONMODEL.SRTM1, false];
             if (Properties.Settings.Default.Elevation_SRTM3_Enabled && (elv == ElevationData.Database.ElvMissingFlag))
@@ -323,6 +327,15 @@ namespace AirScout
             return ld;
         }
 
+        public LocationDesignator LocationUnshifted(LocationDesignator ld)
+        {
+            // returns the station position without a best case elevation shift (where local obstructions are stored)
+            if ((ld == null) || !ld.BestCaseElevation)
+                return ld;
+            LocationDesignator raw = StationData.Database.LocationFind(ld.Call, ld.Loc);
+            return (raw != null) ? raw : new LocationDesignator(ld.Call, ld.Loc);
+        }
+
         public List<LocationDesignator> LocationFindAll(string call, string bestcaseelevation = "")
         {
             // check all parameters
@@ -378,6 +391,32 @@ namespace AirScout
             ElvMinMaxInfo elv = new ElvMinMaxInfo();
             // try to get elevation data from distinct elevation model
             // start with detailed one
+            if (Properties.Settings.Default.Elevation_ASTER1_Enabled && (elv.MaxElv == ElevationData.Database.ElvMissingFlag))
+            {
+                ElvMinMaxInfo info = ElevationData.Database.GetMaxElvLoc(loc, ELEVATIONMODEL.ASTER1, false);
+                if (info != null)
+                {
+                    elv.MaxLat = info.MaxLat;
+                    elv.MaxLon = info.MaxLon;
+                    elv.MaxElv = info.MaxElv;
+                    elv.MinLat = info.MinLat;
+                    elv.MinLon = info.MinLon;
+                    elv.MinElv = info.MinElv;
+                }
+            }
+            if (Properties.Settings.Default.Elevation_ASTER3_Enabled && (elv.MaxElv == ElevationData.Database.ElvMissingFlag))
+            {
+                ElvMinMaxInfo info = ElevationData.Database.GetMaxElvLoc(loc, ELEVATIONMODEL.ASTER3, false);
+                if (info != null)
+                {
+                    elv.MaxLat = info.MaxLat;
+                    elv.MaxLon = info.MaxLon;
+                    elv.MaxElv = info.MaxElv;
+                    elv.MinLat = info.MinLat;
+                    elv.MinLon = info.MinLon;
+                    elv.MinElv = info.MinElv;
+                }
+            }
             if (Properties.Settings.Default.Elevation_SRTM1_Enabled && (elv.MaxElv == ElevationData.Database.ElvMissingFlag))
             {
                 ElvMinMaxInfo info = ElevationData.Database.GetMaxElvLoc(loc, ELEVATIONMODEL.SRTM1, false);
@@ -417,9 +456,10 @@ namespace AirScout
                     elv.MinElv = info.MinElv;
                 }
             }
-            // set it to zero if still invalid
+            // return null if no elevation tile covers the square --> no best case shift to lat 0, lon 0, elevation 0
             if (elv.MaxElv == ElevationData.Database.ElvMissingFlag)
-                elv.MaxElv = 0;
+                return null;
+            // set it to zero if still invalid
             if (elv.MinElv == ElevationData.Database.ElvMissingFlag)
                 elv.MinElv = 0;
 
@@ -437,15 +477,54 @@ namespace AirScout
             return json;
         }
 
-        private string DeliverPlanes(string tmpdir)
+        private string DeliverPlanes(List<PlaneInfo> allplanes)
         {
-            string json = "";
-            var fs = File.OpenRead(tmpdir + Path.DirectorySeparatorChar + "planes.json");
-            using (StreamReader sr = new StreamReader(fs))
+            // compute the payload at request time from the live plane cache (planes within TTL at request UTC)
+            // do not serve a persisted planes.json from the tmp directory, which may be stale or from a previous run
+            // keep FR24 wire format version 1 and return an empty valid payload if no plane is eligible
+            if (allplanes == null)
+                allplanes = new List<PlaneInfo>();
+            StringBuilder sb = new StringBuilder();
+            sb.Append("{\"full_count\":" + allplanes.Count.ToString() + ",\"version\":1");
+            DateTime sTime = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            int i = 0;
+            foreach (PlaneInfo info in allplanes)
             {
-                json = sr.ReadToEnd();
+                string index = "\"" + i.ToString("x8") + "\"";
+                string hex = "\"" + info.Hex + "\"";
+                string lat = info.Lat.ToString("F4", CultureInfo.InvariantCulture);
+                string lon = info.Lon.ToString("F4", CultureInfo.InvariantCulture);
+                string track = info.Track.ToString("F0", CultureInfo.InvariantCulture);
+                string alt = info.Alt.ToString("F0", CultureInfo.InvariantCulture);
+                string speed = info.Speed.ToString("F0", CultureInfo.InvariantCulture);
+                string type = "\"" + info.Type + "\"";
+                string reg = "\"" + info.Reg + "\"";
+                string time = ((long)(info.Time - sTime).TotalSeconds).ToString();
+                string call = "\"" + info.Call + "\"";
+                sb.Append("," + index + ":[" +
+                    hex + "," +
+                    lat + "," +
+                    lon + "," +
+                    track + "," +
+                    alt + "," +
+                    speed + "," +
+                    "\"\"" + "," +
+                    "\"\"" + "," +
+                    type + "," +
+                    reg + "," +
+                    time + "," +
+                    "\"\"" + "," +
+                    "\"\"" + "," +
+                    "\"\"" + "," +
+                    "0" + "," +
+                    "0" + "," +
+                    call + "," +
+                    "0" +
+                    "]");
+                i++;
             }
-            return json;
+            sb.Append("}");
+            return sb.ToString();
         }
 
         private string DeliverVersion(string paramstr)
@@ -472,6 +551,11 @@ namespace AirScout
             settings.FloatFormatHandling = FloatFormatHandling.String;
             settings.Formatting = Newtonsoft.Json.Formatting.Indented;
             json = JsonConvert.SerializeObject(Properties.Settings.Default, settings);
+            // do not serve credentials of the KST websocket URL to the local network:
+            // remove userinfo, fragment and the whole query (a credential in the URL path still reaches the local network)
+            string kstwebsocket = Properties.Settings.Default.KST_Websocket;
+            if (!String.IsNullOrEmpty(kstwebsocket))
+                json = json.Replace("\"KST_Websocket\": " + JsonConvert.ToString(kstwebsocket), "\"KST_Websocket\": " + JsonConvert.ToString(ScrubPublicUrl(kstwebsocket, false)));
             return json;
         }
         private string DeliverBands(string paramstr)
@@ -774,6 +858,7 @@ namespace AirScout
             string dxlatstr = "";
             string dxlonstr = "";
             string dxlocstr = "";
+            string bandstr = "";
 
             double mylat = double.NaN;
             double mylon = double.NaN;
@@ -801,6 +886,7 @@ namespace AirScout
                     dxlatstr = pars.Get("DXLAT");
                     dxlonstr = pars.Get("DXLON");
                     dxlocstr = pars.Get("DXLOC");
+                    bandstr = pars.Get("BAND");
                 }
             }
             catch (Exception ex)
@@ -825,6 +911,13 @@ namespace AirScout
                 return "Error: " + dxlonstr + " is not a valid longitude!";
             if (!String.IsNullOrEmpty(dxlocstr) && !MaidenheadLocator.Check(dxlocstr))
                 return "Error: " + dxlocstr + " is not a valid Maidenhead locator!";
+            // set band to currently selected if empty
+            if (string.IsNullOrEmpty(bandstr))
+                band = Properties.Settings.Default.Band;
+            else
+                band = Bands.ParseStringValue(bandstr);
+            if ((band == BAND.BNONE) || (band == BAND.BALL))
+                return "Error: " + bandstr + " is not a valid band value!";
 
             // try to use database, if lat/lon not given
             if (double.IsNaN(mylat) || double.IsNaN(mylon))
@@ -844,8 +937,9 @@ namespace AirScout
             // set locator from lat/lon
             mylocstr = MaidenheadLocator.LocFromLatLon(mylat, mylon, false, 3);
 
-            // get or create LocationDesignator with elevation info
-            myloc = LocationFindOrCreate(mycallstr, mylocstr);
+            // get LocationDesignator with elevation info
+            // remote request --> read-only, use the locator center if not found but do not store new stations
+            myloc = LocationFind(mycallstr, mylocstr);
 
             // try to use database, if lat/lon not given
             if (double.IsNaN(dxlat) || double.IsNaN(dxlon))
@@ -865,8 +959,9 @@ namespace AirScout
             // set locator from lat/lon
             dxlocstr = MaidenheadLocator.LocFromLatLon(dxlat, dxlon, false, 3);
 
-            // get or create LocationDesignator with elevation info
-            dxloc = LocationFindOrCreate(dxcallstr, dxlocstr);
+            // get LocationDesignator with elevation info
+            // remote request --> read-only, use the locator center if not found but do not store new stations
+            dxloc = LocationFind(dxcallstr, dxlocstr);
 
             // get qrv info or create default
             QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycallstr, mylocstr, band);
@@ -889,8 +984,11 @@ namespace AirScout
                 dxqrv.Power = StationData.Database.QRVGetDefaultPower(band);
 
             // find local obstruction, if any
-            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-            double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+            // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+            LocationDesignator myraw = LocationUnshifted(myloc);
+            LocationDesignator dxraw = LocationUnshifted(dxloc);
+            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+            double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
             double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
             // get or calculate propagation path
@@ -995,8 +1093,11 @@ namespace AirScout
                 dxqrv.Power = StationData.Database.QRVGetDefaultPower(band);
 
             // find local obstruction, if any
-            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-            double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+            // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+            LocationDesignator myraw = LocationUnshifted(myloc);
+            LocationDesignator dxraw = LocationUnshifted(dxloc);
+            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+            double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
             double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
             // get or calculate propagation path
@@ -1055,6 +1156,93 @@ namespace AirScout
             return json;
         }
 
+        // the %NAME% placeholders the web page substitutes into a plane feed URL (airscout.feeds.js)
+        private static readonly string[] PublicUrlPlaceholders = new string[] { "MINLAT", "MAXLAT", "MINLON", "MAXLON", "MINALTM", "MAXALTM", "MINALTFT", "MAXALTFT", "UNIXTIME", "MYLAT", "MYLON", "MINDISTKM", "MAXDISTKM", "LASTDV" };
+
+        private static bool IsPublicUrlPlaceholderValue(string value)
+        {
+            // true if value is a non-empty sequence of placeholders separated only by ',', ';' or whitespace
+            // (no literal text that could carry a credential)
+            string rest = value;
+            bool placeholder = false;
+            while (true)
+            {
+                rest = rest.TrimStart(',', ';', ' ', '\t');
+                if (rest.Length == 0)
+                    return placeholder;
+                if (!rest.StartsWith("%"))
+                    return false;
+                int end = rest.IndexOf('%', 1);
+                if (end < 0)
+                    return false;
+                string name = rest.Substring(1, end - 1);
+                if (!PublicUrlPlaceholders.Any(p => String.Compare(p, name, true, CultureInfo.InvariantCulture) == 0))
+                    return false;
+                placeholder = true;
+                rest = rest.Substring(end + 1);
+            }
+        }
+
+        public static string ScrubPublicUrl(string raw, bool keepplaceholders)
+        {
+            // returns an URL as served to the local network: userinfo and fragment are removed,
+            // the query keeps only parameters whose value is a page placeholder (keepplaceholders = true) or is dropped completely
+            // anything which is not a clean absolute http/https/ws/wss URL is not served (empty string)
+            // ATTENTION: a credential in the URL path cannot be removed and still reaches the local network --> do not put credentials into the path
+            if (String.IsNullOrEmpty(raw))
+                return "";
+            Uri uri;
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out uri))
+                return "";
+            string scheme = uri.Scheme.ToLowerInvariant();
+            if ((scheme != "http") && (scheme != "https") && (scheme != "ws") && (scheme != "wss"))
+                return "";
+            // more than one '@' --> ambiguous credential boundary, do not serve
+            if (raw.Count(c => c == '@') > 1)
+                return "";
+            // an '@' outside the userinfo (e.g. a '?' or '#' inside a password) --> ambiguous credential boundary, do not serve
+            if (String.IsNullOrEmpty(uri.UserInfo) && raw.Contains("@"))
+                return "";
+            int start = raw.IndexOf("://");
+            if (start < 0)
+                return "";
+            start += 3;
+            // split authority from the rest (path, query, fragment)
+            int end = raw.IndexOfAny(new char[] { '/', '?', '#', '\\' }, start);
+            string authority = (end < 0) ? raw.Substring(start) : raw.Substring(start, end - start);
+            string rest = (end < 0) ? "" : raw.Substring(end);
+            // remove userinfo
+            if (authority.Contains("@"))
+                authority = authority.Substring(authority.IndexOf('@') + 1);
+            if (String.IsNullOrEmpty(authority))
+                return "";
+            // remove fragment
+            if (rest.Contains("#"))
+                rest = rest.Substring(0, rest.IndexOf('#'));
+            // filter query
+            string path = rest;
+            string query = "";
+            if (rest.Contains("?"))
+            {
+                path = rest.Substring(0, rest.IndexOf('?'));
+                query = rest.Substring(rest.IndexOf('?') + 1);
+            }
+            List<string> kept = new List<string>();
+            if (keepplaceholders)
+            {
+                foreach (string par in query.Split('&', ';'))
+                {
+                    int eq = par.IndexOf('=');
+                    if (eq < 0)
+                        continue;
+                    string value = par.Substring(eq + 1);
+                    if ((value.Length > 0) && IsPublicUrlPlaceholderValue(value))
+                        kept.Add(par);
+                }
+            }
+            return raw.Substring(0, start) + authority + path + ((kept.Count > 0) ? "?" + String.Join("&", kept) : "");
+        }
+
         private string DeliverPlaneFeedSettings(WebServerDelivererArgs args, string paramstr)
         {
             string json = "";
@@ -1090,7 +1278,26 @@ namespace AirScout
                     KeyValuePair<string, object> feed = new KeyValuePair<string, object>(Properties.Settings.Default.Planes_PlaneFeed3, planefeed3.GetSettings());
                     l.Add(feed);
                 }
-                json = JsonConvert.SerializeObject(l);
+                // do not serve credentials to the local network:
+                // scrub the feed URLs (keep only the page placeholders in the query) and blank user names/passwords
+                JArray feeds = JArray.FromObject(l);
+                foreach (JToken feed in feeds)
+                {
+                    JObject feedsettings = feed["Value"] as JObject;
+                    if (feedsettings == null)
+                        continue;
+                    foreach (string name in new string[] { "URL", "URL2" })
+                    {
+                        if ((feedsettings[name] != null) && (feedsettings[name].Type == JTokenType.String))
+                            feedsettings[name] = ScrubPublicUrl((string)feedsettings[name], true);
+                    }
+                    foreach (string name in new string[] { "Username", "Password", "Username2", "Password2" })
+                    {
+                        if ((feedsettings[name] != null) && (feedsettings[name].Type == JTokenType.String))
+                            feedsettings[name] = "";
+                    }
+                }
+                json = feeds.ToString(Newtonsoft.Json.Formatting.None);
 
                 // convert to Name/Value
                 json = json.Replace("\"Key\":", "\"Name\":");
@@ -1158,7 +1365,7 @@ namespace AirScout
             // check for content delivery request
             else if (request.RawUrl.ToLower() == "/planes.json")
             {
-                buffer = System.Text.Encoding.UTF8.GetBytes(DeliverPlanes(args.TmpDirectory));
+                buffer = System.Text.Encoding.UTF8.GetBytes(DeliverPlanes(args.AllPlanes));
                 mime = "text/json";
             }
             else if (request.RawUrl.ToLower().StartsWith("/version.json"))

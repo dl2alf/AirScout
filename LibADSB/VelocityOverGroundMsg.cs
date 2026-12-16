@@ -54,7 +54,8 @@ namespace LibADSB
         {
             get
             {
-    		    return (int)((direction_west ? east_west_velocity : -east_west_velocity) + 0.5);
+                // apply the sign directly to the decoded integer magnitude (no rounding bias)
+    		    return direction_west ? east_west_velocity : -east_west_velocity;
             }
         }
 
@@ -74,7 +75,8 @@ namespace LibADSB
         {
             get
             {
-    		    return (int)((direction_south ? north_south_velocity : -north_south_velocity) + 0.5);
+                // apply the sign directly to the decoded integer magnitude (no rounding bias)
+    		    return direction_south ? north_south_velocity : -north_south_velocity;
             }
         }
 
@@ -206,10 +208,12 @@ namespace LibADSB
 		    vertical_source = (msg[4]&0x10)>0;
 		    vertical_rate_down = (msg[4]&0x08)>0;
 		    vertical_rate = (short) ((((msg[4]&0x07)<<6 | msg[5]>>2&0x3F)-1)<<6);
-		    if (vertical_rate == -1) vertical_rate_info_available = false;
+		    // raw value 0 = not available, test the raw magnitude before bias and scaling
+		    if (((msg[4]&0x07)<<6 | msg[5]>>2&0x3F) == 0) vertical_rate_info_available = false;
 		
 		    geo_minus_baro = (short) (((msg[6]&0x7F)-1)*25);
-		    if (geo_minus_baro == -1) geo_minus_baro_available = false;
+		    // raw value 0 = not available, test the raw magnitude before bias, sign and scaling
+		    if ((msg[6]&0x7F) == 0) geo_minus_baro_available = false;
 		    if ((msg[6]&0x80)>0) geo_minus_baro *= -1;
 	    }
 

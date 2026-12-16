@@ -52,6 +52,8 @@ namespace AirScout.Signals
             // create tables with schemas if not exist
             if (!SignalLevelTableExists())
                 SignalLevelCreateTable();
+            // remove invalid legacy levels (NULL incl. NaN, +/-infinity, nonnumeric), finite rows keep their keys
+            SignalLevelRemoveInvalid();
         }
 
         ~SignalDatabase()
@@ -114,6 +116,23 @@ namespace AirScout.Signals
                 db.DBCommand.CommandText = "CREATE TABLE `" + tn + "`(Level DOUBLE, LastUpdated INT32, PRIMARY KEY (LastUpdated))";
                 db.DBCommand.Parameters.Clear();
                 db.Execute(db.DBCommand);
+            }
+        }
+
+        public void SignalLevelRemoveInvalid()
+        {
+            try
+            {
+                lock (db.DBCommand)
+                {
+                    db.DBCommand.CommandText = "DELETE FROM " + SignalLevelDesignator.TableName + " WHERE (Level IS NULL OR typeof(Level) NOT IN ('real', 'integer') OR Level = 9e999 OR Level = -9e999)";
+                    db.DBCommand.Parameters.Clear();
+                    db.ExecuteNonQuery(db.DBCommand);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.WriteMessage(ex.ToString(), LogLevel.Error);
             }
         }
 
@@ -279,6 +298,12 @@ namespace AirScout.Signals
                     {
                         try
                         {
+                            // count an invalid level as a failed insert
+                            if (double.IsNaN(sd.Level) || double.IsInfinity(sd.Level))
+                            {
+                                errors++;
+                                continue;
+                            }
                             SignalLevelInsert(sd);
                         }
                         catch (Exception ex)
@@ -347,12 +372,26 @@ namespace AirScout.Signals
 
         public int SignalLevelInsertOrUpdateIfNewer(SignalLevelDesignator sd)
         {
-            DateTime dt = SignalLevelFindLastUpdated(sd);
-            if (dt == DateTime.MinValue)
-                return SignalLevelInsert(sd);
-            if (dt < sd.LastUpdated)
-                return SignalLevelUpdate(sd);
-            return 0;
+            // reject invalid incoming levels without storing them
+            if ((sd == null) || double.IsNaN(sd.Level) || double.IsInfinity(sd.Level))
+                return 0;
+            // keep the highest finite level within each UTC second
+            // an invalid stored value counts as absent and is replaced
+            lock (db.DBCommand)
+            {
+                db.DBCommand.CommandText = "INSERT OR IGNORE INTO " + SignalLevelDesignator.TableName + " (Level, LastUpdated) VALUES (@Level, @LastUpdated)";
+                db.DBCommand.Parameters.Clear();
+                db.DBCommand.Parameters.Add(sd.AsDouble("Level"));
+                db.DBCommand.Parameters.Add(sd.AsUNIXTime("LastUpdated"));
+                int i = db.ExecuteNonQuery(db.DBCommand);
+                if (i > 0)
+                    return i;
+                db.DBCommand.CommandText = "UPDATE " + SignalLevelDesignator.TableName + " SET Level = @Level WHERE LastUpdated = @LastUpdated AND (Level < @Level OR Level IS NULL OR typeof(Level) NOT IN ('real', 'integer') OR Level = 9e999 OR Level = -9e999)";
+                db.DBCommand.Parameters.Clear();
+                db.DBCommand.Parameters.Add(sd.AsDouble("Level"));
+                db.DBCommand.Parameters.Add(sd.AsUNIXTime("LastUpdated"));
+                return db.ExecuteNonQuery(db.DBCommand);
+            }
         }
 
         public List<SignalLevelDesignator> SignalLevelGetAll()

@@ -74,6 +74,8 @@ namespace ScoutBase.Propagation
         public double Radius { get; set; }
         public double F1_Clearance { get; set; }
         public double StepWidth { get; set; }
+        // the near field suppression [m] the path was calculated with, part of the key
+        public double NearField { get; set; }
 
         public double Eps1_Min { get; set; }
         public double Eps2_Min { get; set; }
@@ -163,7 +165,8 @@ namespace ScoutBase.Propagation
             double eps1_min = Math.Max(Eps1_Min, LocalObstruction);
             for (int i = 0; i < d.Length; i++)
             {
-                d[i] = GetInfoPoint(i);
+                // keep the number of points, but put the last point at station 2 instead of up to 1km beyond it
+                d[i] = GetInfoPoint(Math.Min(i, Distance));
             }
             return d;
         }
@@ -185,7 +188,7 @@ namespace ScoutBase.Propagation
                 p.Lon, 
                 ScoutBase.Core.Propagation.HeightFromEpsilon(h1, dist, eps1_min, Radius), 
                 ScoutBase.Core.Propagation.HeightFromEpsilon(h2, Distance - dist, Eps2_Min, Radius), 
-                ScoutBase.Core.Propagation.F1Radius(QRG, Distance, Distance - dist));
+                ScoutBase.Core.Propagation.F1Radius(QRG, dist, Distance - dist));
         }
 
 
@@ -228,7 +231,7 @@ namespace ScoutBase.Propagation
                 return new IntersectionPoint(p.Lat, p.Lon, qrb, min_H, dist1, dist2);
             if ((maxdistance == 0) && (qrb > Distance / 2))
                 return null;
-            if ((maxdistance > 0) && (qrb < maxdistance))
+            if ((maxdistance > 0) && (qrb > maxdistance))
                 return null;
             return new IntersectionPoint(p.Lat, p.Lon, qrb, min_H, dist1, dist2);
         }

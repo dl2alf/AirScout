@@ -165,9 +165,15 @@ namespace ScoutBase.Core
         {
             try
             {
-                call.Trim().ToUpper();
+                // normalize first, the result must be assigned
+                call = call.Trim().ToUpper();
                 if (call.IndexOf('/') >= 0)
                 {
+                    // single slash with a recognized country prefix on the left that cannot be the base itself
+                    // and a valid three-character bare call on the right, e.g. "DL/AB1" --> "AB1"
+                    string[] parts = call.Split('/');
+                    if ((parts.Length == 2) && (parts[1].Length == 3) && Check(parts[1]) && !Check(parts[0]) && (Prefix(parts[0]) != "???"))
+                        return parts[1];
                     // hinteren Teil abschneiden
                     if (call.IndexOf('/') >= call.Length - 4)
                         call = call.Remove(call.IndexOf('/'), call.Length - call.IndexOf('/'));
@@ -211,6 +217,9 @@ namespace ScoutBase.Core
                 if (call.StartsWith("/"))
                     return false;
                 if (call.EndsWith("/"))
+                    return false;
+                // empty slash segments are not allowed
+                if (call.Contains("//"))
                     return false;
                 if (call.Split('/').Length - 1 > 2)
                     return false;

@@ -59,10 +59,11 @@ namespace HorizonGenerator
                         l[j] = new List<HorizonPoint>();
                         ElevationPathDesignator path = new ElevationPathDesignator();
                         path = ElevationData.Database.ElevationPathCreateFromBearing(this, ld.Lat, ld.Lon, j, dist, stepwidth, model);
-                        short[] elv = path.Path;
                         // iterate through frequencies
                         foreach (int f in Enum.GetValues(typeof(BAND)))
                         {
+                            // each band gets its own copy of the full elevation path, because EpsilonMaxFromPath cuts it
+                            short[] elv = (short[])path.Path.Clone();
                             double f1_clearance = 0.6;
                             if (f <= 144)
                                 f1_clearance = 0.2;

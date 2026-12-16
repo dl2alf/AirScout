@@ -2170,8 +2170,8 @@ namespace AirScout
             Say("Starting background threads...");
             if ((bw_AirportMapper != null) && !bw_AirportMapper.IsBusy)
                 bw_AirportMapper.RunWorkerAsync();
-            if ((bw_JSONWriter != null) && !bw_JSONWriter.IsBusy)
-                bw_JSONWriter.RunWorkerAsync();
+            // planes.json is computed at request time by the webserver from the live cache
+            // do not start the file writer anymore
             if ((bw_NewsFeed != null) && !bw_NewsFeed.IsBusy)
                 bw_NewsFeed.RunWorkerAsync();
             if ((bw_AircraftDatabaseMaintainer != null) && (!bw_AircraftDatabaseMaintainer.IsBusy))
@@ -3548,7 +3548,7 @@ namespace AirScout
                 StationData.Database.LocationInsertOrUpdateIfNewer(new LocationDesignator(call, lat, lon, source));
         }
 
-        public LocationDesignator LocationFindOrCreate(string call, string loc)
+        public LocationDesignator LocationFindOrCreate(string call, string loc, bool store = true)
         {
             // check all parameters
             if (!Callsign.Check(call))
@@ -3556,7 +3556,10 @@ namespace AirScout
             if (!MaidenheadLocator.Check(loc))
                 return null;
             // get location info
-            LocationDesignator ld = StationData.Database.LocationFindOrCreate(call, loc);
+            LocationDesignator ld = (store) ? StationData.Database.LocationFindOrCreate(call, loc) : StationData.Database.LocationFind(call, loc);
+            // read-only lookup: use the locator center if not found, but do not store it
+            if (ld == null)
+                ld = new LocationDesignator(call, loc);
             // get elevation
             ld.Elevation = GetElevation(ld.Lat, ld.Lon);
             ld.BestCaseElevation = false;
@@ -3639,6 +3642,15 @@ namespace AirScout
                 }
             }
             return ld;
+        }
+
+        public LocationDesignator LocationUnshifted(LocationDesignator ld)
+        {
+            // returns the station position without a best case elevation shift (where local obstructions are stored)
+            if ((ld == null) || !ld.BestCaseElevation)
+                return ld;
+            LocationDesignator raw = StationData.Database.LocationFind(ld.Call, ld.Loc);
+            return (raw != null) ? raw : new LocationDesignator(ld.Call, ld.Loc);
         }
 
         public short GetElevation(string loc)
@@ -3889,6 +3901,13 @@ namespace AirScout
             // stop background threads
             Say("Waiting for background threads to close....");
             StopAllBackgroundWorkers();
+            // stop the elevation database updaters too, so that a database delete/clear issued from the options dialog
+            // cannot race them; they are restarted with all other background workers when the dialog is closed
+            StopBackgroundworker(bw_GLOBEUpdater, nameof(bw_GLOBEUpdater), 1, 5);
+            StopBackgroundworker(bw_SRTM3Updater, nameof(bw_SRTM3Updater), 2, 5);
+            StopBackgroundworker(bw_SRTM1Updater, nameof(bw_SRTM1Updater), 3, 5);
+            StopBackgroundworker(bw_ASTER3Updater, nameof(bw_ASTER3Updater), 4, 5);
+            StopBackgroundworker(bw_ASTER1Updater, nameof(bw_ASTER1Updater), 5, 5);
             // save current settings
             SaveUserSettings();
             // show options dialog
@@ -4406,8 +4425,11 @@ namespace AirScout
                         dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
 
                     // find local obstruction, if any
-                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                    double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                    // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                    LocationDesignator myraw = LocationUnshifted(myloc);
+                    LocationDesignator dxraw = LocationUnshifted(dxloc);
+                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                    double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                     double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                     // try to find elevation path in database or create new one and store
@@ -4491,8 +4513,11 @@ namespace AirScout
                             dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
 
                         // find local obstruction, if any
-                        LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                        double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                        // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                        LocationDesignator myraw = LocationUnshifted(myloc);
+                        LocationDesignator dxraw = LocationUnshifted(dxloc);
+                        LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                        double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                         double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                         // try to find elevation path in database or create new one and store
@@ -4866,8 +4891,10 @@ namespace AirScout
             else
                 lon = Math.Abs(info.Lon).ToString("000.00") + "°W";
             int mins = 0;
-            if (info.Speed > 0)
-                mins = (int)(info.IntQRB / UnitConverter.kts_kmh(info.Speed) * 60.0);
+            // ETA is only available for a forward crossing (directed along-track distance)
+            bool hasETA = (info.Speed > 0) && !double.IsNaN(info.ForwardDist);
+            if (hasETA)
+                mins = (int)(info.ForwardDist / UnitConverter.kts_kmh(info.Speed) * 60.0);
             // fill tooltip texts
             m.ToolTipText = info.Call + "\n--------------------";
             if (Properties.Settings.Default.InfoWin_Position)
@@ -4901,7 +4928,12 @@ namespace AirScout
                         m.ToolTipText += "\nDist: " + UnitConverter.km_mi(info.IntQRB).ToString("F0") + "mi";
                 }
                 if (Properties.Settings.Default.InfoWin_Time)
-                    m.ToolTipText += "\nTime: " + (CurrentTime + new TimeSpan(0, mins, 0)).ToString("HH:mm") + " [ " + mins.ToString("") + "min]";
+                {
+                    if (hasETA)
+                        m.ToolTipText += "\nTime: " + (CurrentTime + new TimeSpan(0, mins, 0)).ToString("HH:mm") + " [ " + mins.ToString("") + "min]";
+                    else
+                        m.ToolTipText += "\nTime: n/a";
+                }
                 if (Properties.Settings.Default.InfoWin_Angle)
                     m.ToolTipText += "\nAngle: " + (info.Angle / Math.PI * 180.0).ToString("F0") + "°";
                 if (Properties.Settings.Default.InfoWin_Epsilon)
@@ -4953,6 +4985,27 @@ namespace AirScout
             return m;
         }
 
+        private bool IsPlaneCandidate(PlaneInfo plane)
+        {
+            // common candidate filter for map, watchlist and alarm
+            // altitude floor: the higher of both minimum altitude settings
+            double minalt = Math.Max(Properties.Settings.Default.Planes_MinAlt, Properties.Settings.Default.Planes_Filter_Min_Alt);
+            if (plane.Alt_m < minalt)
+                return false;
+            if (plane.Category < Properties.Settings.Default.Planes_Filter_Min_Category)
+                return false;
+            // per-band angle ceilings [deg], 0 or not finite = disabled
+            BandSetting bandsetting = Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band];
+            double maxsquint = bandsetting.MaxSquint;
+            if ((maxsquint > 0) && (maxsquint < double.MaxValue) && !double.IsInfinity(maxsquint) && (plane.Squint / Math.PI * 180.0 > maxsquint))
+                return false;
+            double maxelevation = bandsetting.MaxElevation;
+            if ((maxelevation > 0) && (maxelevation < double.MaxValue) && !double.IsInfinity(maxelevation) &&
+                ((plane.Eps1 / Math.PI * 180.0 > maxelevation) || (plane.Eps2 / Math.PI * 180.0 > maxelevation)))
+                return false;
+            return true;
+        }
+
         private void DrawPlanes()
         {
             bool alarm = false;
@@ -4973,7 +5026,8 @@ namespace AirScout
                 try
                 {
                     // show planes if it meets filter criteria
-                    if ((plane.Alt_m >= Properties.Settings.Default.Planes_MinAlt) && (plane.Category >= Properties.Settings.Default.Planes_Filter_Min_Category))
+                    // use the common candidate filter (same as watchlist)
+                    if (IsPlaneCandidate(plane))
                     {
                         // check selected state
                         isselected = SelectedPlanes.IndexOf(plane.Hex) >= 0;
@@ -4983,7 +5037,8 @@ namespace AirScout
                             case 100:
                                 gmo_Planes.Markers.Add(CreatePlaneDetailed(plane, isselected));
                                 // set alarm
-                                if (plane.IntQRB < Properties.Settings.Default.Alarm_Distance)
+                                // only for a forward crossing (ETA available), forward distance strictly below alarm distance
+                                if (!double.IsNaN(plane.ForwardDist) && (plane.ForwardDist < Properties.Settings.Default.Alarm_Distance))
                                 {
                                     alarm = true;
                                     alarm_msg = plane.Call;
@@ -4992,7 +5047,8 @@ namespace AirScout
                             case 75:
                                 gmo_Planes.Markers.Add(CreatePlaneDetailed(plane, isselected));
                                 // set alarm
-                                if (plane.IntQRB < Properties.Settings.Default.Alarm_Distance)
+                                // only for a forward crossing (ETA available), forward distance strictly below alarm distance
+                                if (!double.IsNaN(plane.ForwardDist) && (plane.ForwardDist < Properties.Settings.Default.Alarm_Distance))
                                 {
                                     alarm = true;
                                     alarm_msg = plane.Call;
@@ -5129,20 +5185,24 @@ namespace AirScout
             // Log.WriteMessage("Getting plane positions from database: " + allplanes.Count().ToString() + " plane(s), " + st.ElapsedMilliseconds.ToString() + " ms.");
             // clear active planes
             ActivePlanes.Clear();
+            // nearest plane is selected globally over all paths
+            // a later path without a qualifying plane must not remove an earlier winner
+            NearestPlane = null;
 
             foreach (PropagationPathDesignator ppath in PropagationPaths)
             {
                 st.Reset();
                 st.Start();
-                NearestPlane = null;
                 double highestpotential = 0;
                 // get nearest planes per path
-                List<PlaneInfo> nearestplanes = AircraftData.Database.GetNearestPlanes(DateTime.UtcNow, ppath, allplanes, Properties.Settings.Default.Planes_Filter_Max_Circumcircle, Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance, Properties.Settings.Default.Planes_MaxAlt, Properties.Settings.Default.Planes_MaxDelta);
+                // use the same analysis time as for the plane positions (replay time in HISTORY mode)
+                List<PlaneInfo> nearestplanes = AircraftData.Database.GetNearestPlanes(CurrentTime, ppath, allplanes, Properties.Settings.Default.Planes_Filter_Max_Circumcircle, Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance, Properties.Settings.Default.Planes_MaxAlt, Properties.Settings.Default.Planes_MaxDelta);
 
                 foreach (PlaneInfo plane in nearestplanes)
                 {
                     // maintain highest potential
-                    if ((plane.Alt_m >= Properties.Settings.Default.Planes_Filter_Min_Alt) && (plane.Category >= Properties.Settings.Default.Planes_Filter_Min_Category) && (plane.Potential > highestpotential))
+                    // use the common candidate filter (same as map and alarm)
+                    if (IsPlaneCandidate(plane) && (plane.Potential > highestpotential))
                         highestpotential = plane.Potential;
                     // add or update plane in active planes list
                     PlaneInfo activeplane;
@@ -5169,8 +5229,8 @@ namespace AirScout
                         ActivePlanes.Add(plane.Hex, plane);
                     }
                     // maintain nearest plane info
-                    // check if plane is within MaxDistance
-                    if (plane.IntQRB < Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance)
+                    // check if plane is within MaxDistance (inclusive, same as near classification)
+                    if (plane.IntQRB <= Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].MaxDistance)
                     {
                         if (NearestPlane == null)
                         {
@@ -5186,6 +5246,9 @@ namespace AirScout
                         {
                             // use nearer plane if same potential
                             if (plane.IntQRB < NearestPlane.IntQRB)
+                                NearestPlane = plane;
+                            // break ties by aircraft identity to be independent of path order
+                            else if ((plane.IntQRB == NearestPlane.IntQRB) && (String.CompareOrdinal(plane.Hex, NearestPlane.Hex) < 0))
                                 NearestPlane = plane;
                         }
                     }
@@ -6741,8 +6804,11 @@ namespace AirScout
                         dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
 
                     // find local obstruction, if any
-                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                    double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                    // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                    LocationDesignator myraw = LocationUnshifted(myloc);
+                    LocationDesignator dxraw = LocationUnshifted(dxloc);
+                    LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                    double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                     double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                     // try to find elevation path in database or create new one and store
@@ -6832,7 +6898,18 @@ namespace AirScout
                 Time_Offline_Interval = 1;
             if ((AllPositions == null) || (AllPositions.Count == 0))
                 return;
-            CrossingHistoryDlg Dlg = new CrossingHistoryDlg(dtp_Analysis_MinValue.Value, dtp_Analysis_MaxValue.Value, 60, ref AllPositions);
+            // pass a snapshot of the live propagation path to MyCall --> DXCall, so history and live view use the same path
+            PropagationPathDesignator livepath = null;
+            foreach (PropagationPathDesignator ppath in PropagationPaths)
+            {
+                if ((ppath != null) && (ppath.Location1 != null) && (ppath.Location2 != null) &&
+                    (ppath.Location1.Call == Properties.Settings.Default.MyCall) && (ppath.Location2.Call == Properties.Settings.Default.DXCall))
+                {
+                    livepath = ppath;
+                    break;
+                }
+            }
+            CrossingHistoryDlg Dlg = new CrossingHistoryDlg(dtp_Analysis_MinValue.Value, dtp_Analysis_MaxValue.Value, 60, ref AllPositions, livepath);
             Dlg.ShowDialog();
         }
 
@@ -7051,8 +7128,9 @@ namespace AirScout
                     {
                         byte[] data = u.Receive(ref ep);
                         wtMessage Msg = new wtMessage(data);
+                        // drop a message with a wrong checksum before any handler runs
                         // check if message is directed to server
-                        if (Msg.Dst == Properties.Settings.Default.Server_Name)
+                        if (!Msg.ChecksumError && (Msg.Dst == Properties.Settings.Default.Server_Name))
                             DispatchWinTestMsg(Msg);
                     }
                     catch (SocketException ex)
@@ -7205,6 +7283,9 @@ namespace AirScout
                 {
                     // do nothing
                 }
+                // return on undefined band --> the whole answer uses the requested band
+                if (!Enum.IsDefined(typeof(BAND), band) || (band == BAND.BNONE) || (band == BAND.BALL))
+                    return;
                 string mycallstr = a[1].Replace("\"", "");
                 string mylocstr = a[2].Replace("\"", "").Substring(0, 6);
                 string dxcallstr = a[3].Replace("\"", "");
@@ -7220,30 +7301,35 @@ namespace AirScout
                 if (!MaidenheadLocator.Check(dxlocstr))
                     return;
                 // get my location info --> if loc is matching, use precise information automatically
-                LocationDesignator myloc = LocationFindOrCreate(mycallstr, mylocstr);
+                // remote request --> read-only, do not store new stations
+                LocationDesignator myloc = LocationFindOrCreate(mycallstr, mylocstr, false);
                 // get my QRV info
                 QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycallstr, mylocstr, band);
                 // set qrv defaults if zero
                 if (myqrv.AntennaHeight == 0)
-                    myqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(Properties.Settings.Default.Band);
+                    myqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(band);
                 if (myqrv.AntennaGain == 0)
-                    myqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(Properties.Settings.Default.Band);
+                    myqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(band);
                 if (myqrv.Power == 0)
-                    myqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
+                    myqrv.Power = StationData.Database.QRVGetDefaultPower(band);
                 // get dx location info --> if loc is matching, use precise information automatically
-                LocationDesignator dxloc = LocationFindOrCreate(dxcallstr, dxlocstr);
+                // remote request --> read-only, do not store new stations
+                LocationDesignator dxloc = LocationFindOrCreate(dxcallstr, dxlocstr, false);
                 // get dx QRV info
                 QRVDesignator dxqrv = StationData.Database.QRVFindOrCreateDefault(dxcallstr, dxlocstr, band);
                 // set qrv defaults if zero
                 if (dxqrv.AntennaHeight == 0)
-                    dxqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(Properties.Settings.Default.Band);
+                    dxqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(band);
                 if (dxqrv.AntennaGain == 0)
-                    dxqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(Properties.Settings.Default.Band);
+                    dxqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(band);
                 if (dxqrv.Power == 0)
-                    dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
+                    dxqrv.Power = StationData.Database.QRVGetDefaultPower(band);
                 // find local obstruction, if any
-                LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
-                double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
+                // the local obstruction is stored at the unshifted station position --> look it up and get its bearing there, not at a best case position
+                LocationDesignator myraw = LocationUnshifted(myloc);
+                LocationDesignator dxraw = LocationUnshifted(dxloc);
+                LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myraw.Lat, myraw.Lon, Properties.Settings.Default.ElevationModel);
+                double mybearing = LatLon.Bearing(myraw.Lat, myraw.Lon, dxraw.Lat, dxraw.Lon);
                 double myobstr = (o != null) ? o.GetObstruction(myqrv.AntennaHeight, mybearing) : double.MinValue;
 
                 // try to find propagation path in database or create new one and store
@@ -7255,9 +7341,9 @@ namespace AirScout
                     dxloc.Lat,
                     dxloc.Lon,
                     GetElevation(dxloc.Lat, dxloc.Lon) + dxqrv.AntennaHeight,
-                    Bands.ToGHz(Properties.Settings.Default.Band),
-                    LatLon.Earth.Radius * Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].K_Factor,
-                    Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].F1_Clearance,
+                    Bands.ToGHz(band),
+                    LatLon.Earth.Radius * Properties.Settings.Default.Path_Band_Settings[band].K_Factor,
+                    Properties.Settings.Default.Path_Band_Settings[band].F1_Clearance,
                     ElevationData.Database.GetDefaultStepWidth(Properties.Settings.Default.ElevationModel),
                     Properties.Settings.Default.ElevationModel,
                     myobstr);
@@ -7277,12 +7363,13 @@ namespace AirScout
                 {
                     foreach (PlaneInfo planeinfo in nearestplanes)
                     {
-                        if ((planeinfo.IntPoint != null) && (planeinfo.Potential > 0))
+                        // omit planes without a forward crossing (no ETA available)
+                        if ((planeinfo.IntPoint != null) && (planeinfo.Potential > 0) && (planeinfo.Speed > 0) && !double.IsNaN(planeinfo.ForwardDist))
                         {
                             int mins = 0;
                             if (planeinfo.Speed > 0)
-                                mins = (int)(planeinfo.IntQRB / (double)planeinfo.Speed / 1.852 * 60.0);
-                            planes = planes + planeinfo.Call + "," + PlaneCategories.GetShortStringValue(planeinfo.Category) + "," + ((int)planeinfo.IntQRB).ToString() + "," + planeinfo.Potential.ToString() + "," + mins.ToString() + ",";
+                                mins = (int)(planeinfo.ForwardDist / (double)planeinfo.Speed / 1.852 * 60.0);
+                            planes = planes + planeinfo.Call + "," + PlaneCategories.GetShortStringValue(planeinfo.Category) + "," + ((int)planeinfo.ForwardDist).ToString() + "," + planeinfo.Potential.ToString() + "," + mins.ToString() + ",";
                             count++;
                         }
                     }
@@ -7675,28 +7762,66 @@ namespace AirScout
                     WebResponse myWebResponse = myWebRequest.GetResponse();
                     Stream ReceiveStream = myWebResponse.GetResponseStream();
                     Encoding encode = System.Text.Encoding.GetEncoding("utf-8");
-                    StreamReader readStream = new StreamReader(ReceiveStream, encode);
-                    string json = readStream.ReadToEnd();
+                    // read at most 8 MiB of response text (budget for 262,144 bins) before parsing
+                    const int maxbytes = 8 * 1024 * 1024;
+                    if (myWebResponse.ContentLength > maxbytes)
+                        throw (new FormatException("Format Exception: Response too large."));
+                    MemoryStream received = new MemoryStream();
+                    byte[] buffer = new byte[81920];
+                    int read;
+                    while ((read = ReceiveStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (received.Length + read > maxbytes)
+                            throw (new FormatException("Format Exception: Response too large."));
+                        received.Write(buffer, 0, read);
+                    }
+                    if ((myWebResponse.ContentLength >= 0) && (received.Length < myWebResponse.ContentLength))
+                        throw (new FormatException("Format Exception: Truncated response."));
+                    string json = encode.GetString(received.ToArray());
                     if (!json.StartsWith("["))
                         throw (new FormatException("Format Exception: Not a JSON file."));
-                    // split the JSON string
-                    // a[1] contains the header 
-                    // h contains alle header items
-                    // d contains all data items
-                    string[] a = json.Split('[');
-                    a[1] = a[1].Replace(":", ",");
-                    string[] h = a[1].Split(',');
-                    a[2] = a[2].Replace("\r\n", "");
-                    a[2] = a[2].Remove(a[2].IndexOf("]") - 1);
-                    a[2] = a[2].Replace(",", ";");
-                    a[2] = a[2].Replace(".", ",");
-                    double[] d = System.Array.ConvertAll(a[2].Split(';'), new Converter<string, double>(Double.Parse));
-                    // get the time stamp
-                    long l = (long)System.Convert.ToDouble(h[1], CultureInfo.InvariantCulture);
-                    DateTime utc = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                    utc = utc.AddSeconds(l);
-                    // get number of bins
-                    int count = System.Convert.ToInt32(h[13]);
+                    // parse the JSON export completely: [ {header}, [bin, bin, ...] ]
+                    // the header contains the time stamp as 1st item and the number of bins as 7th item
+                    // numbers are read independent of the local culture
+                    double[] d;
+                    DateTime utc;
+                    int count;
+                    try
+                    {
+                        JArray root = JArray.Parse(json);
+                        List<JProperty> h = ((JObject)root[0]).Properties().ToList();
+                        JArray bins = (JArray)root[1];
+                        // get the time stamp (checked UTC epoch seconds)
+                        if ((h[0].Value.Type != JTokenType.Integer) && (h[0].Value.Type != JTokenType.Float))
+                            throw new FormatException("time stamp");
+                        double t = h[0].Value.ToObject<double>();
+                        if (double.IsNaN(t) || double.IsInfinity(t))
+                            throw new FormatException("time stamp");
+                        long l = checked((long)t);
+                        utc = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
+                        utc = utc.AddSeconds(l);
+                        // get number of bins, must be positive and match the complete bin array
+                        if (h[6].Value.Type != JTokenType.Integer)
+                            throw new FormatException("bin count");
+                        count = h[6].Value.ToObject<int>();
+                        if ((count <= 0) || (count != bins.Count))
+                            throw new FormatException("bin count");
+                        // get all bins, only finite numeric levels are accepted
+                        d = new double[bins.Count];
+                        for (int i = 0; i < bins.Count; i++)
+                        {
+                            if ((bins[i].Type != JTokenType.Integer) && (bins[i].Type != JTokenType.Float))
+                                throw new FormatException("bin value");
+                            d[i] = bins[i].ToObject<double>();
+                            if (double.IsNaN(d[i]) || double.IsInfinity(d[i]))
+                                throw new FormatException("bin value");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // report a fixed category only, never the received payload
+                        throw new FormatException("Format Exception: Invalid FFT data (" + ((ex is FormatException) ? ex.Message : ex.GetType().Name) + ").");
+                    }
                     msg = "FFT-Data received: " + count.ToString() + "bins. F1=" + f1.ToString() + "Hz, F2=" + f2.ToString() + "Hz";
                     bw_SpecLab_Receive.ReportProgress(1, msg);
                     double max = d.Max();
@@ -7861,6 +7986,35 @@ namespace AirScout
             return true;
         }
 
+        private double Track_WholeAzimuth(double az)
+        {
+            // round azimuth to a whole degree first, then wrap to 0..359 for a "000" formatted value
+            // so that e.g. 359.6 becomes 000 instead of 360; non-finite values become 0
+            if (double.IsNaN(az) || double.IsInfinity(az))
+                return 0;
+            double a = Math.Round(az, MidpointRounding.AwayFromZero) % 360;
+            if (a < 0)
+                a += 360;
+            // avoid negative zero
+            if (a == 0)
+                a = 0;
+            return a;
+        }
+
+        private double Track_WholeElevation(double el)
+        {
+            // round elevation to a whole degree first, then clamp to 0..90 for a "000" formatted value
+            // so that a negative elevation never becomes -005; non-finite values become 0
+            if (double.IsNaN(el) || double.IsInfinity(el))
+                return 0;
+            double e = Math.Round(el, MidpointRounding.AwayFromZero);
+            if (e <= 0)
+                e = 0;
+            if (e > 90)
+                e = 90;
+            return e;
+        }
+
         private bool Track_UDP_WinTest(UdpClient client, IPEndPoint ip, double az, double el)
         {
             // send UDP broadcast like Win-Test
@@ -7868,7 +8022,7 @@ namespace AirScout
             if ((client == null) || (ip == null))
                 if (client == null)
                     throw new NullReferenceException("[UDP]: Client and/or IP endpoint not initialized.");
-            wtMessage msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + az.ToString("000"));
+            wtMessage msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + Track_WholeAzimuth(az).ToString("000"));
             byte[] bytes = msg.ToBytes();
             client.Send(bytes, bytes.Length, ip);
             return true;
@@ -7881,10 +8035,10 @@ namespace AirScout
             if ((client == null) || (ip == null))
                 throw new NullReferenceException("[UDP]: Client and/or IP endpoint not initialized.");
             wtMessage msg;
-            msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + az.ToString("000"));
+            msg = new wtMessage(WTMESSAGES.SETAZIMUTH, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + Track_WholeAzimuth(az).ToString("000"));
             byte[] bytes = msg.ToBytes();
             client.Send(bytes, bytes.Length, ip);
-            msg = new wtMessage(WTMESSAGES.SETELEVATION, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + el.ToString("000"));
+            msg = new wtMessage(WTMESSAGES.SETELEVATION, Properties.Settings.Default.Server_Name, "", "AUTO", " 00 " + Track_WholeElevation(el).ToString("000"));
             bytes = msg.ToBytes();
             client.Send(bytes, bytes.Length, ip);
             // new: high precision az/el
@@ -7900,6 +8054,8 @@ namespace AirScout
             if ((sp == null) || (!sp.IsOpen))
                 return "";
             string s = "";
+            // mark timeouts and I/O errors as serial errors so that they count toward the switch-off
+            try
             {
                 sp.WriteLine(command);
                 if (waitanswer)
@@ -7907,6 +8063,14 @@ namespace AirScout
                     s = sp.ReadLine();
                     s = s.Replace("\n", "");
                 }
+            }
+            catch (TimeoutException ex)
+            {
+                throw new TimeoutException("[Serial]: " + ex.Message, ex);
+            }
+            catch (IOException ex)
+            {
+                throw new IOException("[Serial]: " + ex.Message, ex);
             }
             return s;
         }
@@ -7933,7 +8097,7 @@ namespace AirScout
                 throw new FormatException("[Serial]: Wrong serial data format.");
             }
             // set azimuth value --> no feedback
-            Serial_SendCommand(sp, "M" + az.ToString("000"), false);
+            Serial_SendCommand(sp, "M" + Track_WholeAzimuth(az).ToString("000"), false);
             return true;
         }
 
@@ -7957,32 +8121,62 @@ namespace AirScout
                 throw new FormatException("[Serial]: Wrong serial data format.");
             }
             // set azimuth value --> no feedback
-            Serial_SendCommand(sp, "W" + az.ToString("000") + " " + el.ToString("000"), false);
+            Serial_SendCommand(sp, "W" + Track_WholeAzimuth(az).ToString("000") + " " + Track_WholeElevation(el).ToString("000"), false);
             return true;
+        }
+
+        private void Track_File_WriteAtomic(string filename, params string[] lines)
+        {
+            // writes the lines to a unique temporary file in the same directory and replaces the target file with it
+            // so that a reader (e.g. WSJT-X) never sees a half-written file
+            string tmpname = filename + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (StreamWriter sw = new StreamWriter(tmpname))
+                {
+                    foreach (string line in lines)
+                        sw.WriteLine(line);
+                    sw.Flush();
+                    ((FileStream)sw.BaseStream).Flush(true);
+                }
+                if (File.Exists(filename))
+                    File.Replace(tmpname, filename, null);
+                else
+                    File.Move(tmpname, filename);
+            }
+            finally
+            {
+                // remove the temporary file on failure
+                try
+                {
+                    if (File.Exists(tmpname))
+                        File.Delete(tmpname);
+                }
+                catch
+                {
+                    // do nothing
+                }
+            }
         }
 
         private void Track_File_Native(double az, double el)
         {
             // writes a file with Az/El values in a file (native)
             // Syntax: <Az value>,<El value> 
-            using (StreamWriter sw = new StreamWriter(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat"))
-            {
-                sw.WriteLine(az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture));
-            }
+            Track_File_WriteAtomic(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat",
+                az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture));
         }
 
         private void Track_File_WSJT(double az, double el)
         {
             // writes a file with Az/El values in a file (WSJT)
             // the info is filled in the "Source" line (originally intended to follow a radio source
-            using (StreamWriter sw = new StreamWriter(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat"))
-            {
-                string utc = DateTime.UtcNow.ToString("HH:mm:ss");
-                sw.WriteLine(utc + ",0,0,Moon");
-                sw.WriteLine(utc + ",0,0,Sun");
-                sw.WriteLine(utc + "," + az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture) + ",Source");
-                sw.WriteLine("0,  0, 0,  0, 0,Doppler, R");
-            }
+            string utc = DateTime.UtcNow.ToString("HH:mm:ss");
+            Track_File_WriteAtomic(TmpDirectory + Path.DirectorySeparatorChar + "azel.dat",
+                utc + ",0,0,Moon",
+                utc + ",0,0,Sun",
+                utc + "," + az.ToString("F1", CultureInfo.InvariantCulture) + "," + el.ToString("F1", CultureInfo.InvariantCulture) + ",Source",
+                "0,  0, 0,  0, 0,Doppler, R");
         }
 
         private void bw_Track_DoWork(object sender, DoWorkEventArgs e)
@@ -7995,6 +8189,10 @@ namespace AirScout
 
             // last recent calculated values
             TrackValues oldvalues = null;
+            // tracking geometry of oldvalues (stations, heights, band, k-factor)
+            string oldgeometry = "";
+            // maximum elapsed time [s] between two adjacent samples of the tracking loop for a doppler derivative
+            double maxdopplergap = 5.0;
             TRACKSTATUS oldstatus = TRACKSTATUS.NONE;
 
             // clients and ports
@@ -8050,6 +8248,8 @@ namespace AirScout
                     bw_Track.ReportProgress(1, TRACKSTATUS.STOPPED);
                     bw_Track.ReportProgress(2, ROTSTATUS.STOPPED);
 
+                    // invalidate doppler baseline when (re)starting tracking after a pause
+                    oldvalues = null;
                     // inner loop
                     while (Properties.Settings.Default.Track_Activate && !bw_Track.CancellationPending)
                     {
@@ -8068,6 +8268,16 @@ namespace AirScout
                                 }
                                 // track plane --> get plane position and calculate values
                                 PlaneInfo plane = Planes.Get(Properties.Settings.Default.Track_CurrentPlane, time, Properties.Settings.Default.Planes_Position_TTL);
+                                // invalidate oldvalues on bad sample
+                                if (plane == null)
+                                    oldvalues = null;
+                                // invalidate oldvalues on change of tracking geometry
+                                string geometry = Properties.Settings.Default.MyLat.ToString("R") + ";" + Properties.Settings.Default.MyLon.ToString("R") + ";" + Properties.Settings.Default.MyHeight.ToString("R") + ";" +
+                                    Properties.Settings.Default.DXLat.ToString("R") + ";" + Properties.Settings.Default.DXLon.ToString("R") + ";" + Properties.Settings.Default.DXHeight.ToString("R") + ";" +
+                                    Properties.Settings.Default.Band.ToString() + ";" + Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].K_Factor.ToString("R");
+                                if (geometry != oldgeometry)
+                                    oldvalues = null;
+                                oldgeometry = geometry;
                                 if (plane != null)
                                 {
                                     trackvalues.Hex = Properties.Settings.Default.Track_CurrentPlane;
@@ -8119,7 +8329,8 @@ namespace AirScout
                                         double myspeed = 0;
                                         double dxspeed = 0;
 
-                                        if (timediff > 0)
+                                        // use only adjacent samples with positive elapsed time
+                                        if ((timediff > 0) && (timediff <= maxdopplergap))
                                         {
                                             myspeed = (oldvalues.MySlantRange - trackvalues.MySlantRange) * 1000.0 / timediff;
                                             dxspeed = (oldvalues.DXSlantRange - trackvalues.DXSlantRange) * 1000.0 / timediff;
@@ -8163,26 +8374,36 @@ namespace AirScout
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_DDE_HRD(ddeclient, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        ddeerr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_UDP_WinTest)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_UDP_WinTest(udpclient, udpip, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        udperr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_UDP_AirScout)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_UDP_AirScout(udpclient, udpip, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        udperr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_Serial_GS232_AZ)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_SER__GS_232A_AZ(serialport, trackvalues.MyAzimuth);
+                                        // successful step --> only subsequent errors switch off
+                                        serialerr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_Serial_GS232_AZEL)
                                     {
                                         bw_Track.ReportProgress(2, ROTSTATUS.TRACKING);
                                         Track_SER__GS_232A_AZEL(serialport, trackvalues.MyAzimuth, trackvalues.MyElevation);
+                                        // successful step --> only subsequent errors switch off
+                                        serialerr = 0;
                                     }
                                     if (Properties.Settings.Default.Track_File_Native)
                                     {
@@ -8242,8 +8463,6 @@ namespace AirScout
                                             bw_Track.ReportProgress(2, ROTSTATUS.ERROR);
                                             bw_Track.ReportProgress(1, TRACKSTATUS.ERROR);
                                         }
-                                        if (ex.Message.StartsWith("[Serial]:"))
-                                            serialerr++;
                                     }
 
                                 }
@@ -8300,12 +8519,16 @@ namespace AirScout
                             else
                             {
                                 // no tracking!
+                                // invalidate doppler baseline
+                                oldvalues = null;
                                 bw_Track.ReportProgress(1, TRACKSTATUS.STOPPED);
                                 bw_Track.ReportProgress(2, ROTSTATUS.STOPPED);
                             }
                         }
                         catch (Exception ex)
                         {
+                            // invalidate doppler baseline
+                            oldvalues = null;
                             // leave inner loop
                             bw_Track.ReportProgress(1, TRACKSTATUS.ERROR);
                             break;

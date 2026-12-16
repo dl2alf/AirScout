@@ -580,8 +580,6 @@ namespace ScoutBase.Elevation
         public List<string> GetLocsFromRect(double minlat, double minlon, double maxlat, double maxlon, int precision = 3)
         {
             List<string> a = new List<string>();
-            if ((maxlat <= minlat) || (maxlon <= minlon))
-                return a;
             double steplat = 0;
             double steplon = 0;
             switch (precision)
@@ -601,11 +599,44 @@ namespace ScoutBase.Elevation
                 default:
                     throw new ArgumentOutOfRangeException("Illegal precision value (1..3): " + precision.ToString());
             }
-            for (double lat = minlat; lat <= maxlat; lat += steplat)
+            if ((maxlat < minlat) || !GeographicalPoint.Check(minlat, minlon) || !GeographicalPoint.Check(maxlat, maxlon))
+                return a;
+            // enumerate the squares by grid index, from the square containing (minlat, minlon)
+            // to the square containing (maxlat, maxlon), both inclusive (closed max)
+            // a max on a square boundary includes the square that starts there
+            // lat 90 and lon 180 are capped at the last index
+            // reversed longitude bounds (minlon > maxlon) describe an area across the antimeridian
+            int cells = (int)Math.Round(180.0 / steplat);
+            int firstlat = Math.Min((int)Math.Floor((minlat + 90.0) / steplat), cells - 1);
+            int lastlat = Math.Min((int)Math.Floor((maxlat + 90.0) / steplat), cells - 1);
+            double wminlon = LatLon.WrapLongitude(minlon);
+            double wmaxlon = (minlon == 180) ? LatLon.WrapLongitude(maxlon) : maxlon;
+            int firstlon = Math.Min((int)Math.Floor((wminlon + 180.0) / steplon), cells - 1);
+            int lastlon;
+            if (wmaxlon == 180)
             {
-                for (double lon = minlon; lon <= maxlon; lon += steplon)
+                // closed +180 edge: keep the east-side interior and add the -180 square,
+                // which the tile lookup uses for lon 180
+                lastlon = cells;
+            }
+            else if (wminlon > wmaxlon)
+            {
+                // across the antimeridian: continue into the next turn
+                lastlon = Math.Min((int)Math.Floor((wmaxlon + 180.0) / steplon), cells - 1) + cells;
+            }
+            else
+            {
+                lastlon = Math.Min((int)Math.Floor((wmaxlon + 180.0) / steplon), cells - 1);
+            }
+            lastlon = Math.Min(lastlon, firstlon + cells - 1);
+            for (int row = firstlat; row <= lastlat; row++)
+            {
+                for (int col = firstlon; col <= lastlon; col++)
                 {
-                    a.Add(MaidenheadLocator.LocFromLatLon(lat + 0.02, lon + 0.04, false, precision));
+                    // use the centre of each square
+                    double lat = (row + 0.5) * steplat - 90.0;
+                    double lon = ((col % cells) + 0.5) * steplon - 180.0;
+                    a.Add(MaidenheadLocator.LocFromLatLon(lat, lon, false, precision));
                 }
             }
             return a;
@@ -669,14 +700,16 @@ namespace ScoutBase.Elevation
         private ElevationTileDesignator GetElevationTile(ELEVATIONMODEL model, double lat, double lon)
         {
             // set cache according to elevation model
+            // choose the tile from the point alone: derive the locator first
+            // a point on a shared tile edge belongs to the tile that LocFromLatLon names, independent of the previous lookup
+            string loc = MaidenheadLocator.LocFromLatLon(lat, lon, false, 3);
             // check for subsequent calls first --> return last tile cached immediately
             ElevationTileDesignator tile = GetElevationTile(model);
-            if ((tile != null) && (lat >= tile.Bounds.MinLat) && (lat <= tile.Bounds.MaxLat) && (lon >= tile.Bounds.MinLon) && (lon <= tile.Bounds.MaxLon))
+            if ((tile != null) && String.Equals(tile.TileIndex, loc, StringComparison.OrdinalIgnoreCase))
                 return tile;
             // get cache directory
             OrderedDictionary cache = GetElevationDictionary(model);
             // load new tile from cache or database
-            string loc = MaidenheadLocator.LocFromLatLon(lat, lon, false, 3);
 
             Console.WriteLine("Looking for tile " + loc);
 
@@ -697,12 +730,13 @@ namespace ScoutBase.Elevation
                 if (td != null)
                 {
                     // maintain cache size --> remove 
-                    if (cache.Count > GetCacheSize(model))
+                    // plain FIFO bounded at cache size: evict the oldest tile when full, then always store the new one
+                    if (GetCacheSize(model) > 0)
                     {
-                        cache.RemoveAt(0);
-                    }
-                    else
-                    {
+                        if (cache.Count >= GetCacheSize(model))
+                        {
+                            cache.RemoveAt(0);
+                        }
                         cache.Add(loc, td);
                     }
                 }
@@ -725,9 +759,17 @@ namespace ScoutBase.Elevation
             if ((lon < -180) || (lon > 180))
                 throw new ArgumentException("Invalid longitude: " + lon.ToString("F8"));
             short e = ElvMissingFlag;
+            // use the western alias of 180 (the same meridian), as the locator lookup does
+            lon = LatLon.WrapLongitude(lon);
             ElevationTileDesignator tile = GetElevationTile(model, lat, lon);
             if (tile != null)
-                e = tile.GetElevation(lat, lon);
+            {
+                // the pole belongs to the top row of the last tile --> sample the centre of that row
+                if (lat == 90)
+                    e = tile.GetElevation(90.0 - tile.StepWidthLat / 2.0, lon);
+                else
+                    e = tile.GetElevation(lat, lon);
+            }
             else
                 e = TileMissingFlag;
                 if (setinvalidtozero && (e <= TileMissingFlag))
@@ -775,15 +817,16 @@ namespace ScoutBase.Elevation
 
         public double GetDefaultStepWidth(ELEVATIONMODEL model)
         {
+            // stepwidths are half the grid cell size, so that samples along N-S and E-W paths do not skip cells
             if (model == ELEVATIONMODEL.SRTM1)
-                return 30;
+                return 15;
             if (model == ELEVATIONMODEL.SRTM3)
-                return 90;
+                return 45;
             if (model == ELEVATIONMODEL.ASTER1)
-                return 30;
+                return 15;
             if (model == ELEVATIONMODEL.ASTER3)
-                return 90;
-            return 1000;
+                return 45;
+            return 500;
         }
 
         #region ElevationTile
@@ -1441,39 +1484,53 @@ namespace ScoutBase.Elevation
             }
             else
             {
-                // create raw elevation buffer first and copy the average to ep
-                short[] raw = new short[ep.Path.Length + avperiod - 1];
-                // put the start value at the half of avperiod back in opposite direction
-                double d = -(avperiod / 2) * stepwidth;
-                // check if elevation database is complete before trying to retrieve elevation path
-                for (int i = 0; i < raw.Length; i++)
+                // at the halved default stepwidth, interleave two copies of the original moving average,
+                // centred half a step apart and keeping the original tap spacing (2 * stepwidth)
+                // the even lane samples the old positions in the same order and with the same arithmetic,
+                // so every old filtered height is preserved; the odd lane adds the half-step centres
+                int stride = (ep.StepWidth == GetDefaultStepWidth(model)) ? 2 : 1;
+                double filterstep = stepwidth * stride;
+                short[] path = new short[ep.Path.Length];
+                for (int phase = 0; phase < Math.Min(stride, ep.Path.Length); phase++)
                 {
-                    LatLon.GPoint gp = LatLon.DestinationPoint(lat1, lon1, ep.Bearing12, d);
-                    // get elevation point with status
-                    // tile will be cached locally for subsequent use
-                    short e = GetElevation(model, gp.Lat, gp.Lon, false);
-                    // set elevation point if valid, else set it to 0
-                    if (e > TileMissingFlag)
+                    int outcount = (ep.Path.Length - phase + stride - 1) / stride;
+                    // create raw elevation buffer first and copy the average to ep
+                    short[] raw = new short[outcount + avperiod - 1];
+                    // put the start value at the half of avperiod back in opposite direction
+                    double d = -(avperiod / 2) * filterstep + phase * stepwidth;
+                    // check if elevation database is complete before trying to retrieve elevation path
+                    for (int i = 0; i < raw.Length; i++)
                     {
-                        raw[i] = e;
+                        LatLon.GPoint gp = LatLon.DestinationPoint(lat1, lon1, ep.Bearing12, d);
+                        // get elevation point with status
+                        // tile will be cached locally for subsequent use
+                        short e = GetElevation(model, gp.Lat, gp.Lon, false);
+                        // set elevation point if valid, else set it to 0
+                        if (e > TileMissingFlag)
+                        {
+                            raw[i] = e;
+                        }
+                        else
+                        {
+                            raw[i] = 0;
+                            // set the tilemissing flag
+                            if (e == TileMissingFlag)
+                                tilemissing = true;
+                        }
+                        d += filterstep;
+                        // abort calculation if called from background worker and cancellation pending
+                        if (caller != null)
+                        {
+                            if (caller.CancellationPending)
+                                return null;
+                        }
                     }
-                    else
-                    {
-                        raw[i] = 0;
-                        // set the tilemissing flag
-                        if (e == TileMissingFlag)
-                            tilemissing = true;
-                    }
-                    d += stepwidth;
-                    // abort calculation if called from background worker and cancellation pending
-                    if (caller != null)
-                    {
-                        if (caller.CancellationPending)
-                            return null;
-                    }
+                    // calculate average and assign it to every stride-th element of ep.Path
+                    short[] averages = MovingAverage(raw, avperiod);
+                    for (int k = 0; k < outcount; k++)
+                        path[phase + k * stride] = averages[k];
                 }
-                // calculate average and assign it to ep.Path
-                ep.Path = MovingAverage(raw, avperiod);
+                ep.Path = path;
             }
             
             // check if database is still complete, could have been changed during background calculation
@@ -1489,10 +1546,8 @@ namespace ScoutBase.Elevation
                 if (complete)
                 {
                     // check bounds --> invalidate if out of bounds
-                    if ((lat1 < MinLat) || (lat1 > MaxLat) ||
-                        (lon1 < MinLon) || (lon1 > MaxLon) ||
-                        (lat2 < MinLat) || (lat2 > MaxLat) ||
-                        (lon2 < MinLon) || (lon2 > MaxLon))
+                    // reversed longitude bounds (MinLon > MaxLon) describe an area across the antimeridian
+                    if (!BoundsContain(lat1, lon1) || !BoundsContain(lat2, lon2))
                         ep.Valid = false;
 
                 }
@@ -1501,6 +1556,30 @@ namespace ScoutBase.Elevation
             if ((ep != null) && ep.Valid && savetodatabase)
                 this.ElevationPathInsertOrUpdateIfNewer(ep, model);
             return ep;
+        }
+
+        /// <summary>
+        /// Checks if a point lies inside the elevation database bounds (closed rectangle).
+        /// Reversed longitude bounds (MinLon > MaxLon) are read as the two ranges [MinLon, 180] and [-180, MaxLon],
+        /// i.e. an area across the antimeridian. Both representations of the antimeridian (-180/+180) refer to the same edge.
+        /// </summary>
+        /// <param name="lat">The latitude.</param>
+        /// <param name="lon">The longitude.</param>
+        /// <returns>True if the point lies inside the bounds.</returns>
+        private bool BoundsContain(double lat, double lon)
+        {
+            if ((lat < MinLat) || (lat > MaxLat))
+                return false;
+            if (Math.Abs(lon) == 180)
+                return BoundsContainLon(180) || BoundsContainLon(-180);
+            return BoundsContainLon(lon);
+        }
+
+        private bool BoundsContainLon(double lon)
+        {
+            if (MinLon <= MaxLon)
+                return (lon >= MinLon) && (lon <= MaxLon);
+            return ((lon >= MinLon) && (lon <= 180)) || ((lon >= -180) && (lon <= MaxLon));
         }
 
         public ElevationPathDesignator ElevationPathFindOrCreateFromBearing(BackgroundWorker caller, double lat1, double lon1, double bearing, double distance, double stepwidth, ELEVATIONMODEL model, bool savetodatabase = true)

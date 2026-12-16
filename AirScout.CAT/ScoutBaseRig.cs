@@ -115,7 +115,8 @@ namespace AirScout.CAT
 
                 // rig is online
                 // check for rig capabilities here
-                if (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_A)
+                // all Doppler strategies (A..D) need split operation
+                if ((DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_A) || (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_B) || (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_C) || (DopplerStrategy == DOPPLERSTRATEGY.DOPPLER_D))
                 {
                     // rig must support at least split operation
                     if ((!this.IsParamReadable(RigParam.pmSplitOff)) ||
@@ -679,7 +680,11 @@ namespace AirScout.CAT
             if (SaveTxFrequency > 0)
                 SetTxFrequency(SaveTxFrequency);
 
-            SetSimplexMode(SaveRxFrequency, SaveRigMode);
+            // restore split mode if the rig was in split before entering Doppler tracking
+            if ((SaveRigSplit == RIGSPLIT.SPLITON) && (SaveTxFrequency > 0))
+                SetSplitMode(SaveRxFrequency, SaveTxFrequency, SaveRigMode);
+            else
+                SetSimplexMode(SaveRxFrequency, SaveRigMode);
 
             return true;
         }

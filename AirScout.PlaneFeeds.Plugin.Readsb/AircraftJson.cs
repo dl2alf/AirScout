@@ -43,8 +43,9 @@ namespace VirtualRadar.Interface.WebSite
         /// <summary>
         /// Gets or sets the aircraft's pressure altitude in feet.
         /// </summary>
+        /// <remarks>Numeric value in feet, or the string "ground" for an aircraft on ground.</remarks>
         [DataMember(Name = "alt_baro", IsRequired = false, EmitDefaultValue = false)]
-        public double? AltitudeBaro { get; set; }
+        public object AltitudeBaro { get; set; }
 
         /// <summary>
         /// Gets or sets the aircraft's geometrical altitude in feet.

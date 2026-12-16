@@ -99,6 +99,12 @@ namespace ScoutBase.Propagation
             srtm1 = OpenDatabase("srtm1.db3", DefaultDatabaseDirectory(), Properties.Settings.Default.Database_InMemory);
             aster3 = OpenDatabase("aster3.db3", DefaultDatabaseDirectory(), Properties.Settings.Default.Database_InMemory);
             aster1 = OpenDatabase("aster1.db3", DefaultDatabaseDirectory(), Properties.Settings.Default.Database_InMemory);
+            // drop cached tables from older versions without the near field suppression in their key
+            foreach (ELEVATIONMODEL m in new ELEVATIONMODEL[] { ELEVATIONMODEL.GLOBE, ELEVATIONMODEL.SRTM3, ELEVATIONMODEL.SRTM1, ELEVATIONMODEL.ASTER3, ELEVATIONMODEL.ASTER1 })
+            {
+                DropTableWithoutColumn(m, PropagationPathDesignator.TableName, "NearField");
+                DropTableWithoutColumn(m, PropagationHorizonDesignator.TableName, "NearField");
+            }
             // create tables with schemas if not exist
             // create tables with schemas if not exist
             if (!PropagationPathTableExists(ELEVATIONMODEL.GLOBE))
@@ -132,6 +138,29 @@ namespace ScoutBase.Propagation
             CloseDatabase(srtm1);
             CloseDatabase(aster3);
             CloseDatabase(aster1);
+        }
+
+        /// <summary>
+        /// Drops a table if it exists but lacks a given column (outdated cache schema).
+        /// The table holds calculated results only and is recreated empty afterwards.
+        /// </summary>
+        /// <param name="model">The elevation model.</param>
+        /// <param name="tablename">The table name.</param>
+        /// <param name="column">The column name which must be present.</param>
+        private void DropTableWithoutColumn(ELEVATIONMODEL model, string tablename, string column)
+        {
+            System.Data.SQLite.SQLiteDatabase db = GetPropagationDatabase(model);
+            if ((db == null) || !db.TableExists(tablename))
+                return;
+            DataTable dt = db.GetColumnStatus(tablename);
+            if (dt == null)
+                return;
+            foreach (DataRow row in dt.Rows)
+            {
+                if (row["name"].ToString() == column)
+                    return;
+            }
+            db.DropTable(tablename);
         }
 
         public System.Data.SQLite.SQLiteDatabase GetPropagationDatabase(ELEVATIONMODEL model)
@@ -303,7 +332,7 @@ namespace ScoutBase.Propagation
                 string tn = tablename;
                 if (String.IsNullOrEmpty(tn))
                     tn = PropagationPathDesignator.TableName;
-                db.DBCommand.CommandText = "CREATE TABLE " + tn + " (Lat1 DOUBLE NOT NULL DEFAULT 0, Lon1 DOUBLE NOT NULL DEFAULT 0, h1 DOUBLE NOT NULL DEFAULT 0, Lat2 DOUBLE NOT NULL DEFAULT 0, Lon2 DOUBLE NOT NULL DEFAULT 0, h2 DOUBLE NOT NULL DEFAULT 0, QRG DOUBLE NOT NULL DEFAULT 0, Radius DOUBLE NOT NULL DEFAULT 0, F1_Clearance DOUBLE NOT NULL DEFAULT 0, StepWidth DOUBLE NOT NULL DEFAULT 0, Eps1_Min DOUBLE, Eps2_Min DOUBLE, LastUpdated INT32, PRIMARY KEY (Lat1, Lon1, h1, Lat2, Lon2, h2, QRG, Radius, F1_Clearance, StepWidth))";
+                db.DBCommand.CommandText = "CREATE TABLE " + tn + " (Lat1 DOUBLE NOT NULL DEFAULT 0, Lon1 DOUBLE NOT NULL DEFAULT 0, h1 DOUBLE NOT NULL DEFAULT 0, Lat2 DOUBLE NOT NULL DEFAULT 0, Lon2 DOUBLE NOT NULL DEFAULT 0, h2 DOUBLE NOT NULL DEFAULT 0, QRG DOUBLE NOT NULL DEFAULT 0, Radius DOUBLE NOT NULL DEFAULT 0, F1_Clearance DOUBLE NOT NULL DEFAULT 0, StepWidth DOUBLE NOT NULL DEFAULT 0, NearField DOUBLE NOT NULL DEFAULT 0, Eps1_Min DOUBLE, Eps2_Min DOUBLE, LastUpdated INT32, PRIMARY KEY (Lat1, Lon1, h1, Lat2, Lon2, h2, QRG, Radius, F1_Clearance, StepWidth, NearField))";
                 db.DBCommand.Parameters.Clear();
                 db.Execute(db.DBCommand);
             }
@@ -323,6 +352,7 @@ namespace ScoutBase.Propagation
         public bool PropagationPathExists(double lat1, double lon1, double h1, double lat2, double lon2, double h2, double qrg, double radius, double f1_clearance, double stepwidth, ELEVATIONMODEL model)
         {
             PropagationPathDesignator path = new PropagationPathDesignator(lat1, lon1, h1, lat2, lon2, h2, qrg, radius, f1_clearance, stepwidth, 0, 0, double.MinValue);
+            path.NearField = NearFieldSuppression;
             return this.PropagationPathExists(path, model);
         }
 
@@ -333,7 +363,7 @@ namespace ScoutBase.Propagation
                 return false;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "SELECT EXISTS (SELECT LastUpdated FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth)";
+                db.DBCommand.CommandText = "SELECT EXISTS (SELECT LastUpdated FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField)";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(path.AsDouble("Lat1"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Lon1"));
@@ -345,6 +375,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(path.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(path.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(path.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(path.AsDouble("NearField"));
                 long result = (long)db.DBCommand.ExecuteScalar();
                 if (result > 0)
                     return true;
@@ -355,6 +386,7 @@ namespace ScoutBase.Propagation
         public PropagationPathDesignator PropagationPathFind(double lat1, double lon1, double h1, double lat2, double lon2, double h2, double qrg, double radius, double f1_clearance, double stepwidth, ELEVATIONMODEL model, double localobstruction)
         {
             PropagationPathDesignator path = new PropagationPathDesignator(lat1, lon1, h1, lat2, lon2, h2, qrg, radius, f1_clearance, stepwidth, 0, 0, localobstruction);
+            path.NearField = NearFieldSuppression;
             return this.PropagationPathFind(path, model);
         }
 
@@ -367,7 +399,7 @@ namespace ScoutBase.Propagation
             double obstr = path.LocalObstruction;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "SELECT * FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "SELECT * FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(path.AsDouble("Lat1"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Lon1"));
@@ -379,6 +411,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(path.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(path.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(path.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(path.AsDouble("NearField"));
                 DataTable Result = db.Select(db.DBCommand);
                 if ((Result != null) && (Result.Rows.Count > 0))
                     return new PropagationPathDesignator(Result.Rows[0], obstr);
@@ -389,6 +422,7 @@ namespace ScoutBase.Propagation
         public DateTime PropagationPathFindLastUpdated(double lat1, double lon1, double h1, double lat2, double lon2, double h2, double qrg, double radius, double f1_clearance, double stepwidth, ELEVATIONMODEL model)
         {
             PropagationPathDesignator path = new PropagationPathDesignator(lat1, lon1, h1, lat2, lon2, h2, qrg, radius, f1_clearance, stepwidth, 0, 0, double.MinValue);
+            path.NearField = NearFieldSuppression;
             return this.PropagationPathFindLastUpdated(path, model);
         }
 
@@ -399,7 +433,7 @@ namespace ScoutBase.Propagation
                 return DateTime.MinValue;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "SELECT LastUpdated FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "SELECT LastUpdated FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(path.AsDouble("Lat1"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Lon1"));
@@ -411,6 +445,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(path.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(path.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(path.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(path.AsDouble("NearField"));
                 object result = db.ExecuteScalar(db.DBCommand);
                 if (result != null)
                     return SQLiteEntry.UNIXTimeToDateTime((int)result);
@@ -425,7 +460,7 @@ namespace ScoutBase.Propagation
                 return -1;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "INSERT INTO " + PropagationPathDesignator.TableName + " (Lat1, Lon1, h1, Lat2, Lon2, h2, QRG, Radius, F1_Clearance, StepWidth, Eps1_Min, Eps2_Min, LastUpdated) VALUES (@Lat1, @Lon1, @h1, @Lat2, @Lon2, @h2, @QRG, @Radius, @F1_Clearance, @StepWidth, @Eps1_Min, @Eps2_Min, @LastUpdated)";
+                db.DBCommand.CommandText = "INSERT INTO " + PropagationPathDesignator.TableName + " (Lat1, Lon1, h1, Lat2, Lon2, h2, QRG, Radius, F1_Clearance, StepWidth, NearField, Eps1_Min, Eps2_Min, LastUpdated) VALUES (@Lat1, @Lon1, @h1, @Lat2, @Lon2, @h2, @QRG, @Radius, @F1_Clearance, @StepWidth, @NearField, @Eps1_Min, @Eps2_Min, @LastUpdated)";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(path.AsDouble("Lat1"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Lon1"));
@@ -437,6 +472,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(path.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(path.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(path.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(path.AsDouble("NearField"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Eps1_Min"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Eps2_Min"));
                 db.DBCommand.Parameters.Add(path.AsUNIXTime("LastUpdated"));
@@ -451,7 +487,7 @@ namespace ScoutBase.Propagation
                 return -1;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "DELETE FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "DELETE FROM " + PropagationPathDesignator.TableName + " WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(path.AsDouble("Lat1"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Lon1"));
@@ -463,6 +499,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(path.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(path.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(path.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(path.AsDouble("NearField"));
                 return db.ExecuteNonQuery(db.DBCommand);
             }
         }
@@ -487,7 +524,7 @@ namespace ScoutBase.Propagation
                 return -1;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "UPDATE " + PropagationPathDesignator.TableName + " SET Lat1 = @Lat1, Lon1 = @Lon1, h1 = @h1, Lat2 = @Lat2, Lon2 = @Lon2, h2 = @h2, QRG = @QRG, Radius = @Radius, F1_Clearance = @F1_Clearance, @StepWidth = @StepWidth, Eps1_Min = @Eps1_Min, Eps2_Min = @Eps2_Min, LastUpdated = @LastUpdated WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "UPDATE " + PropagationPathDesignator.TableName + " SET Lat1 = @Lat1, Lon1 = @Lon1, h1 = @h1, Lat2 = @Lat2, Lon2 = @Lon2, h2 = @h2, QRG = @QRG, Radius = @Radius, F1_Clearance = @F1_Clearance, @StepWidth = @StepWidth, NearField = @NearField, Eps1_Min = @Eps1_Min, Eps2_Min = @Eps2_Min, LastUpdated = @LastUpdated WHERE Lat1 = @Lat1 AND Lon1 = @Lon1 AND h1 = @h1 AND Lat2 = @Lat2 AND Lon2 = @Lon2 AND h2 = @h2 AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(path.AsDouble("Lat1"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Lon1"));
@@ -499,6 +536,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(path.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(path.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(path.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(path.AsDouble("NearField"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Eps1_Min"));
                 db.DBCommand.Parameters.Add(path.AsDouble("Eps2_Min"));
                 db.DBCommand.Parameters.Add(path.AsUNIXTime("LastUpdated"));
@@ -529,6 +567,8 @@ namespace ScoutBase.Propagation
             // supports cancellation if calld from a background thread
             double eps1_min = double.MinValue;
             double eps2_min = double.MinValue;
+            // capture the near field suppression once for calculation and storage
+            double nearfield = NearFieldSuppression;
             // find or create an elevation path
             ElevationPathDesignator ep = ElevationData.Database.ElevationPathFindOrCreateFromLatLon(caller, lat1, lon1, lat2, lon2, stepwidth, model, savetodatabase);
             // return null if elevation path is null for whatever reason
@@ -538,13 +578,16 @@ namespace ScoutBase.Propagation
             {
 
             //                sw.WriteLine("i;dist1;dist2;f1c1;f1c2;elv;eps1;eps1_min;eps2;eps2_min");
+                // the path length: the last sample lies up to one step short of station 2
+                double distance = LatLon.Distance(lat1, lon1, lat2, lon2);
                 for (int i = 0; i < ep.Count; i++)
                 {
                     double dist1 = i * stepwidth / 1000.0;
-                    double dist2 = (ep.Count - i - 1) * stepwidth / 1000.0;
+                    // sample i lies at distance - dist1 from station 2
+                    double dist2 = Math.Max(distance - dist1, 0);
                     double f1c1 = ScoutBase.Core.Propagation.F1Radius(qrg, dist1, dist2) * f1_clearance;
                     double f1c2 = ScoutBase.Core.Propagation.F1Radius(qrg, dist2, dist1) * f1_clearance;
-                    double nf = NearFieldSuppression / 1000.0;
+                    double nf = nearfield / 1000.0;
                     double eps1;
                     double eps2;
                     if (dist1 > nf)
@@ -582,6 +625,7 @@ namespace ScoutBase.Propagation
                 }
             }
             PropagationPathDesignator pp = new PropagationPathDesignator(lat1, lon1, h1, lat2, lon2, h2, qrg, radius, f1_clearance, stepwidth, eps1_min, eps2_min, localobstruction);
+            pp.NearField = nearfield;
             // take status from elevation path
             pp.Valid = ep.Valid;
             // store in database if valid
@@ -631,7 +675,7 @@ namespace ScoutBase.Propagation
                 string tn = tablename;
                 if (String.IsNullOrEmpty(tn))
                     tn = PropagationHorizonDesignator.TableName;
-                db.DBCommand.CommandText = "CREATE TABLE " + tn + " (Lat DOUBLE NOT NULL DEFAULT 0, Lon DOUBLE NOT NULL DEFAULT 0, h DOUBLE NOT NULL DEFAULT 0, Dist DOUBLE NOT NULL DEFAULT 0, QRG DOUBLE NOT NULL DEFAULT 0, Radius DOUBLE NOT NULL DEFAULT 0, F1_Clearance DOUBLE NOT NULL DEFAULT 0, StepWidth DOUBLE NOT NULL DEFAULT 0, Horizon BLOB, LastUpdated INT32, PRIMARY KEY (Lat, Lon, h, Dist, QRG, Radius, F1_Clearance, StepWidth))";
+                db.DBCommand.CommandText = "CREATE TABLE " + tn + " (Lat DOUBLE NOT NULL DEFAULT 0, Lon DOUBLE NOT NULL DEFAULT 0, h DOUBLE NOT NULL DEFAULT 0, Dist DOUBLE NOT NULL DEFAULT 0, QRG DOUBLE NOT NULL DEFAULT 0, Radius DOUBLE NOT NULL DEFAULT 0, F1_Clearance DOUBLE NOT NULL DEFAULT 0, StepWidth DOUBLE NOT NULL DEFAULT 0, NearField DOUBLE NOT NULL DEFAULT 0, Horizon BLOB, LastUpdated INT32, PRIMARY KEY (Lat, Lon, h, Dist, QRG, Radius, F1_Clearance, StepWidth, NearField))";
                 db.DBCommand.Parameters.Clear();
                 db.Execute(db.DBCommand);
             }
@@ -651,6 +695,7 @@ namespace ScoutBase.Propagation
         public bool PropagationHorizonExists(double lat, double lon, double h, double dist, double qrg, double radius, double f1_clearance, double stepwidth, ELEVATIONMODEL model)
         {
             PropagationHorizonDesignator path = new PropagationHorizonDesignator(lat, lon, h, dist, qrg, radius, f1_clearance, stepwidth, null);
+            path.NearField = NearFieldSuppression;
             return this.PropagationHorizonExists(path, model);
         }
 
@@ -661,7 +706,7 @@ namespace ScoutBase.Propagation
                 if (db == null)
                     return false;
             {
-                db.DBCommand.CommandText = "SELECT EXISTS (SELECT LastUpdated FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth)";
+                db.DBCommand.CommandText = "SELECT EXISTS (SELECT LastUpdated FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField)";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lat"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lon"));
@@ -671,6 +716,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(hor.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(hor.AsDouble("NearField"));
                 long result = (long)db.DBCommand.ExecuteScalar();
                 if (result > 0)
                     return true;
@@ -681,6 +727,7 @@ namespace ScoutBase.Propagation
         public PropagationHorizonDesignator PropagationHorizonFind(double lat, double lon, double h, double dist, double qrg, double radius, double f1_clearance, double stepwidth, ELEVATIONMODEL model, LocalObstructionDesignator localobstruction)
         {
             PropagationHorizonDesignator hor = new PropagationHorizonDesignator(lat, lon, h, dist, qrg, radius, f1_clearance, stepwidth, localobstruction);
+            hor.NearField = NearFieldSuppression;
             return this.PropagationHorizonFind(hor, model);
         }
 
@@ -693,7 +740,7 @@ namespace ScoutBase.Propagation
             LocalObstructionDesignator obstr = hor.LocalObstruction;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "SELECT * FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "SELECT * FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lat"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lon"));
@@ -703,6 +750,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(hor.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(hor.AsDouble("NearField"));
                 DataTable Result = db.Select(db.DBCommand);
                 if ((Result != null) && (Result.Rows.Count > 0))
                     return new PropagationHorizonDesignator(Result.Rows[0], obstr);
@@ -713,6 +761,7 @@ namespace ScoutBase.Propagation
         public DateTime PropagationHorizonFindLastUpdated(double lat, double lon, double h, double dist, double qrg, double radius, double f1_clearance, double stepwidth, ELEVATIONMODEL model)
         {
             PropagationHorizonDesignator path = new PropagationHorizonDesignator(lat, lon, h, dist, qrg, radius, f1_clearance, stepwidth,null);
+            path.NearField = NearFieldSuppression;
             return this.PropagationHorizonFindLastUpdated(path, model);
         }
 
@@ -723,7 +772,7 @@ namespace ScoutBase.Propagation
                 return DateTime.MinValue;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "SELECT LastUpdated FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "SELECT LastUpdated FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lat"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lon"));
@@ -733,6 +782,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(hor.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(hor.AsDouble("NearField"));
                 object result = db.ExecuteScalar(db.DBCommand);
                 if (result != null)
                     return SQLiteEntry.UNIXTimeToDateTime((int)result);
@@ -747,7 +797,7 @@ namespace ScoutBase.Propagation
                 return -1;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "INSERT INTO " + PropagationHorizonDesignator.TableName + " (Lat, Lon, h, Dist, QRG, Radius, F1_Clearance, StepWidth, Horizon, LastUpdated) VALUES (@Lat, @Lon, @h, @Dist, @QRG, @Radius, @F1_Clearance, @StepWidth, @Horizon, @LastUpdated)";
+                db.DBCommand.CommandText = "INSERT INTO " + PropagationHorizonDesignator.TableName + " (Lat, Lon, h, Dist, QRG, Radius, F1_Clearance, StepWidth, NearField, Horizon, LastUpdated) VALUES (@Lat, @Lon, @h, @Dist, @QRG, @Radius, @F1_Clearance, @StepWidth, @NearField, @Horizon, @LastUpdated)";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lat"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lon"));
@@ -757,6 +807,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(hor.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(hor.AsDouble("NearField"));
                 db.DBCommand.Parameters.Add(hor.AsBinary("Horizon"));
                 db.DBCommand.Parameters.Add(hor.AsUNIXTime("LastUpdated"));
                 return db.ExecuteNonQuery(db.DBCommand);
@@ -770,7 +821,7 @@ namespace ScoutBase.Propagation
                 return -1;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "DELETE FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "DELETE FROM " + PropagationHorizonDesignator.TableName + " WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lat"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lon"));
@@ -780,6 +831,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(hor.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(hor.AsDouble("NearField"));
                 return db.ExecuteNonQuery(db.DBCommand);
             }
         }
@@ -804,7 +856,7 @@ namespace ScoutBase.Propagation
                 return -1;
             lock (db.DBCommand)
             {
-                db.DBCommand.CommandText = "UPDATE " + PropagationHorizonDesignator.TableName + " SET Lat = @Lat, Lon = @Lon, h = @h, Dist = @Dist, QRG = @QRG, Radius = @Radius, F1_Clearance = @F1_Clearance, @StepWidth = @StepWidth, Horizon = @Horizon, LastUpdated = @LastUpdated WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth";
+                db.DBCommand.CommandText = "UPDATE " + PropagationHorizonDesignator.TableName + " SET Lat = @Lat, Lon = @Lon, h = @h, Dist = @Dist, QRG = @QRG, Radius = @Radius, F1_Clearance = @F1_Clearance, @StepWidth = @StepWidth, NearField = @NearField, Horizon = @Horizon, LastUpdated = @LastUpdated WHERE Lat = @Lat AND Lon = @Lon AND h = @h AND Dist = @Dist AND QRG = @QRG AND Radius = @Radius AND F1_Clearance = @F1_Clearance AND StepWidth = @StepWidth AND NearField = @NearField";
                 db.DBCommand.Parameters.Clear();
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lat"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("Lon"));
@@ -814,6 +866,7 @@ namespace ScoutBase.Propagation
                 db.DBCommand.Parameters.Add(hor.AsDouble("Radius"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("F1_Clearance"));
                 db.DBCommand.Parameters.Add(hor.AsDouble("StepWidth"));
+                db.DBCommand.Parameters.Add(hor.AsDouble("NearField"));
                 db.DBCommand.Parameters.Add(hor.AsBinary("Horizon"));
                 db.DBCommand.Parameters.Add(hor.AsUNIXTime("LastUpdated"));
                 return db.ExecuteNonQuery(db.DBCommand);
@@ -838,6 +891,9 @@ namespace ScoutBase.Propagation
             HorizonPoint[] hor = new HorizonPoint[360];
             bool valid = true;
             PropagationHorizonDesignator hd = new PropagationHorizonDesignator(lat, lon, h, dist, qrg, radius, f1_clearance, stepwidth, hor, localobstruction);
+            // capture the near field suppression once for calculation and storage
+            double nearfield = NearFieldSuppression;
+            hd.NearField = nearfield;
             for (int j = 0; j < 360; j++)
             {
                 try
@@ -864,16 +920,18 @@ namespace ScoutBase.Propagation
                     for (int i = 0; i < ep.Count; i++)
                     {
                         double d = i * stepwidth / 1000.0;
-                        double nf = NearFieldSuppression / 1000.0;
+                        double nf = nearfield / 1000.0;
                         double eps;
                         if (d > nf)
                         {
-                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, d, dist) * f1_clearance;
+                            // second leg: from the sample to the horizon radius
+                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, d, Math.Max(dist - d, 0)) * f1_clearance;
                             eps = ScoutBase.Core.Propagation.EpsilonFromHeights(h, d, ep.Path[i] + f1c, radius);
                         }
                         else
                         {
-                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, nf, dist) * f1_clearance;
+                            // second leg: from the near field distance to the horizon radius
+                            double f1c = ScoutBase.Core.Propagation.F1Radius(qrg, nf, Math.Max(dist - nf, 0)) * f1_clearance;
                             eps = ScoutBase.Core.Propagation.EpsilonFromHeights(h, nf, ep.Path[i] + f1c, radius);
                         }
                         if (eps > eps_min)
@@ -908,6 +966,16 @@ namespace ScoutBase.Propagation
             // copy over the horizon and status
             hd.Horizon = hor;
             hd.Valid = valid;
+            // check the final horizon against local obstruction, if any
+            // (the designator was built from the still empty horizon array)
+            if (localobstruction != null)
+            {
+                for (int i = 0; i < 360; i++)
+                {
+                    if ((hor[i] != null) && (hor[i].Epsmin < localobstruction.GetObstruction(h, i)))
+                        hd.LocalObstructed = true;
+                }
+            }
             // store in database if valid
             if ((hd != null) && hd.Valid && savetodatabase)
                 this.PropagationHorizonInsertOrUpdateIfNewer(hd, model);

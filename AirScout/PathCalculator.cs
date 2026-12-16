@@ -181,7 +181,8 @@ namespace AirScout
                                                 if (!MaidenheadLocator.IsPrecise(mylat, mylon, 3))
                                                 {
                                                     ElvMinMaxInfo maxinfo = ElevationData.Database.ElevationTileFindMinMaxInfo(myloc, Model);
-                                                    if (maxinfo != null)
+                                                    // do not shift to a void tile's stored maximum
+                                                    if ((maxinfo != null) && (maxinfo.MaxElv != ElevationData.Database.ElvMissingFlag))
                                                     {
                                                         mylat = maxinfo.MaxLat;
                                                         mylon = maxinfo.MaxLon;
@@ -203,7 +204,8 @@ namespace AirScout
                                                 if (!MaidenheadLocator.IsPrecise(dxlat, dxlon, 3))
                                                 {
                                                     ElvMinMaxInfo maxinfo = ElevationData.Database.ElevationTileFindMinMaxInfo(dxloc, Model);
-                                                    if (maxinfo != null)
+                                                    // do not shift to a void tile's stored maximum
+                                                    if ((maxinfo != null) && (maxinfo.MaxElv != ElevationData.Database.ElvMissingFlag))
                                                     {
                                                         dxlat = maxinfo.MaxLat;
                                                         dxlon = maxinfo.MaxLon;
@@ -213,8 +215,9 @@ namespace AirScout
                                             }
                                             dxqrv = StationData.Database.QRVFind(dxcall, dxloc, band);
                                             double dxheight = ((dxqrv != null) && (dxqrv.AntennaHeight != 0)) ? dxqrv.AntennaHeight : StationData.Database.QRVGetDefaultAntennaHeight(band);
-                                            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(mylat, mylon, Model);
-                                            double myobstr = (o != null) ? o.GetObstruction(myheight, LatLon.Bearing(mylat, mylon, dxlat, dxlon)) : double.MinValue;
+                                            // the local obstruction is stored at the unshifted settings position --> look it up and get its bearing there, not at a best case position
+                                            LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, Model);
+                                            double myobstr = (o != null) ? o.GetObstruction(myheight, LatLon.Bearing(Properties.Settings.Default.MyLat, Properties.Settings.Default.MyLon, ld.Lat, ld.Lon)) : double.MinValue;
                                             pp = PropagationData.Database.PropagationPathFind(
                                                 mylat,
                                                 mylon,

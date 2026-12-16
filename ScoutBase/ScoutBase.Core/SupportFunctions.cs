@@ -468,12 +468,12 @@ namespace ScoutBase.Core
 
         public static double km_mi(double km)
         {
-            return km * 1.609;
+            return km / 1.609344;
         }
 
         public static double mi_km(double mi)
         {
-            return mi / 1.609;
+            return mi * 1.609344;
         }
     }
 
@@ -754,6 +754,9 @@ namespace ScoutBase.Core
             return DateTime.MinValue;
         }
 
+        // byte budget for one HTTP download (largest supported archive: elevation catalogue)
+        private const long MAX_DOWNLOAD_BYTES = 1024L * 1024 * 1024;
+
         private bool DownloadFileFromWeb(string address, string filename, bool allowredirect, bool autounzip, string password = "")
         {
             // donwloads file from a web/file resource
@@ -789,12 +792,44 @@ namespace ScoutBase.Core
                         HttpStatusCode status = response.StatusCode;
                         if ((status == HttpStatusCode.OK) && (response.ResponseUri == new Uri(address)))
                         {
-                            using (var responseStream = response.GetResponseStream())
+                            // reject an oversized declared length without reading the body
+                            if (response.ContentLength > MAX_DOWNLOAD_BYTES)
+                                throw new InvalidDataException("Download exceeds the size limit.");
+                            // stream into an exclusive staging file of this writer in the destination directory
+                            // and publish it atomically only once complete, so a failure keeps the last complete file
+                            string dir = Path.GetDirectoryName(Path.GetFullPath(filename));
+                            string staging = Path.Combine(dir, Path.GetFileName(filename) + "." + Guid.NewGuid().ToString("N") + ".part");
+                            try
                             {
-                                using (var fileToDownload = new System.IO.FileStream(filename, System.IO.FileMode.Create, System.IO.FileAccess.ReadWrite))
+                                using (var responseStream = response.GetResponseStream())
                                 {
-                                    responseStream.CopyTo(fileToDownload);
+                                    using (var fileToDownload = new System.IO.FileStream(staging, System.IO.FileMode.CreateNew, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+                                    {
+                                        byte[] buffer = new byte[81920];
+                                        long total = 0;
+                                        int n;
+                                        while ((n = responseStream.Read(buffer, 0, buffer.Length)) > 0)
+                                        {
+                                            total += n;
+                                            if (total > MAX_DOWNLOAD_BYTES)
+                                                throw new InvalidDataException("Download exceeds the size limit.");
+                                            fileToDownload.Write(buffer, 0, n);
+                                        }
+                                        if ((response.ContentLength >= 0) && (total != response.ContentLength))
+                                            throw new InvalidDataException("Download is incomplete.");
+                                        fileToDownload.Flush(true);
+                                    }
                                 }
+                                if (File.Exists(filename))
+                                    File.Replace(staging, filename, null);
+                                else
+                                    File.Move(staging, filename);
+                            }
+                            finally
+                            {
+                                // clean up only this writer's own staging file
+                                if (File.Exists(staging))
+                                    File.Delete(staging);
                             }
                         }
                     }
@@ -816,10 +851,15 @@ namespace ScoutBase.Core
             }
             catch (Exception ex)
             {
+                // report fixed categories and the numeric HTTP status only
+                // never the address (may contain credentials) or the exception text
                 if (ex is WebException )
-                    Console.WriteLine("[DownloadFileFromWeb] WebException while reading address: " + address + "\n" + "URI of orginal request=" + address + "\n" + "URI of responding server=" + "\n" + ex.ToString());
+                {
+                    HttpWebResponse errorresponse = ((WebException)ex).Response as HttpWebResponse;
+                    Console.WriteLine("[DownloadFileFromWeb] WebException while reading address: status=" + ((WebException)ex).Status.ToString() + ((errorresponse != null) ? ", HTTP " + ((int)errorresponse.StatusCode).ToString() : ""));
+                }
                 else
-                    Console.WriteLine("[DownloadFileFromWeb] Error while reading address: " + address + "\n" + ex.ToString());
+                    Console.WriteLine("[DownloadFileFromWeb] Error while reading address: " + ex.GetType().Name);
             }
             return false;
         }
