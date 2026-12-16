@@ -528,7 +528,8 @@ namespace AirScout.PlaneFeeds.Plugin.Readsb
                 if (AircraftList.Now != null)
                 {
                     filetime = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
-                    filetime = filetime.AddMilliseconds((long)AircraftList.Now * 1000);
+                    // use the full fractional clock (checked epoch milliseconds), not the truncated seconds
+                    filetime = filetime.AddMilliseconds(checked((long)Math.Round((double)AircraftList.Now * 1000)));
                 }
 
                 Console.WriteLine("Current filetime: " + filetime.ToString());
