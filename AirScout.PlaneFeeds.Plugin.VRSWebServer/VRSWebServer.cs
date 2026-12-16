@@ -570,7 +570,7 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                     // no load sharing --> use URL1 by default, use URL2 if anything goes wrong
                     try
                     {
-                        DateTime start1 = DateTime.UtcNow;
+                        System.Diagnostics.Stopwatch start1 = System.Diagnostics.Stopwatch.StartNew();
 
                         url = VC.ReplaceAllVars(Settings.URL);
                         Console.WriteLine("[" + this.GetType().Name + "]: Mode=REDUNDANCY, LoadShare=OFF");
@@ -580,12 +580,12 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                         json = VRSTlsClient.DownloadFile(url, Settings.Timeout * 1000, Settings.Username, Settings.Password);
 
                         // aggregate loading time
-                        Count1 += (long)(DateTime.UtcNow - start1).Milliseconds;
+                        Count1 += start1.ElapsedMilliseconds;
 
                     }
                     catch (Exception ex)
                     {
-                        DateTime start2 = DateTime.UtcNow;
+                        System.Diagnostics.Stopwatch start2 = System.Diagnostics.Stopwatch.StartNew();
 
                         url = VC.ReplaceAllVars(Settings.URL2);
                         Console.WriteLine("[" + this.GetType().Name + "]: Mode=REDUNDANCY, LoadShare=OFF");
@@ -595,7 +595,7 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                         json = VRSTlsClient.DownloadFile(url, Settings.Timeout * 1000, Settings.Username, Settings.Password);
 
                         // aggregate loading time
-                        Count2 += (long)(DateTime.UtcNow - start2).Milliseconds;
+                        Count2 += start2.ElapsedMilliseconds;
                     }
 
                 }
@@ -606,7 +606,7 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                     {
                         try
                         {
-                            DateTime start1 = DateTime.UtcNow;
+                            System.Diagnostics.Stopwatch start1 = System.Diagnostics.Stopwatch.StartNew();
 
                             url = VC.ReplaceAllVars(Settings.URL);
                             Console.WriteLine("[" + this.GetType().Name + "]: Mode=REDUNDANCY, LoadShare=ON, Count1=" + Count1.ToString() + ",Count2=" + Count2.ToString());
@@ -616,12 +616,12 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                             json = VRSTlsClient.DownloadFile(url, Settings.Timeout * 1000, Settings.Username, Settings.Password);
 
                             // aggregate loading time
-                            Count1 += (long)(DateTime.UtcNow - start1).Milliseconds;
+                            Count1 += start1.ElapsedMilliseconds;
 
                         }
                         catch (Exception ex)
                         {
-                            DateTime start2 = DateTime.UtcNow;
+                            System.Diagnostics.Stopwatch start2 = System.Diagnostics.Stopwatch.StartNew();
 
                             url = VC.ReplaceAllVars(Settings.URL2);
                             Console.WriteLine("[" + this.GetType().Name + "]: Mode=REDUNDANCY, LoadShare=ON, Count1=" + Count1.ToString() + ",Count2=" + Count2.ToString());
@@ -631,14 +631,14 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                             json = VRSTlsClient.DownloadFile(url, Settings.Timeout * 1000, Settings.Username2, Settings.Password2);
 
                             // aggregate loading time
-                            Count2 += (long)(DateTime.UtcNow - start2).Milliseconds;
+                            Count2 += start2.ElapsedMilliseconds;
                         }
                     }
                     else
                     {
                         try
                         {
-                            DateTime start2 = DateTime.UtcNow;
+                            System.Diagnostics.Stopwatch start2 = System.Diagnostics.Stopwatch.StartNew();
 
                             url = VC.ReplaceAllVars(Settings.URL2);
                             Console.WriteLine("[" + this.GetType().Name + "]: Mode=REDUNDANCY, LoadShare=ON, Count1=" + Count1.ToString() + ",Count2=" + Count2.ToString());
@@ -648,12 +648,12 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                             json = VRSTlsClient.DownloadFile(url, Settings.Timeout * 1000, Settings.Username2, Settings.Password2);
 
                             // aggregate loading time
-                            Count2 += (long)(DateTime.UtcNow - start2).Milliseconds;
+                            Count2 += start2.ElapsedMilliseconds;
 
                         }
                         catch (Exception ex)
                         {
-                            DateTime start1 = DateTime.UtcNow;
+                            System.Diagnostics.Stopwatch start1 = System.Diagnostics.Stopwatch.StartNew();
 
                             url = VC.ReplaceAllVars(Settings.URL);
                             Console.WriteLine("[" + this.GetType().Name + "]: Mode=REDUNDANCY, LoadShare=ON, Count1=" + Count1.ToString() + ",Count2=" + Count2.ToString());
@@ -663,7 +663,7 @@ namespace AirScout.PlaneFeeds.Plugin.VRSWebServer
                             json = VRSTlsClient.DownloadFile(url, Settings.Timeout * 1000, Settings.Username, Settings.Password);
 
                             // aggregate loading time
-                            Count1 += (long)(DateTime.UtcNow - start1).Milliseconds;
+                            Count1 += start1.ElapsedMilliseconds;
                         }
                     }
                 }
