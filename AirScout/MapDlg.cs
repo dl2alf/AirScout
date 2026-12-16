@@ -7255,6 +7255,9 @@ namespace AirScout
                 {
                     // do nothing
                 }
+                // return on undefined band --> the whole answer uses the requested band
+                if (!Enum.IsDefined(typeof(BAND), band) || (band == BAND.BNONE) || (band == BAND.BALL))
+                    return;
                 string mycallstr = a[1].Replace("\"", "");
                 string mylocstr = a[2].Replace("\"", "").Substring(0, 6);
                 string dxcallstr = a[3].Replace("\"", "");
@@ -7275,22 +7278,22 @@ namespace AirScout
                 QRVDesignator myqrv = StationData.Database.QRVFindOrCreateDefault(mycallstr, mylocstr, band);
                 // set qrv defaults if zero
                 if (myqrv.AntennaHeight == 0)
-                    myqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(Properties.Settings.Default.Band);
+                    myqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(band);
                 if (myqrv.AntennaGain == 0)
-                    myqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(Properties.Settings.Default.Band);
+                    myqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(band);
                 if (myqrv.Power == 0)
-                    myqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
+                    myqrv.Power = StationData.Database.QRVGetDefaultPower(band);
                 // get dx location info --> if loc is matching, use precise information automatically
                 LocationDesignator dxloc = LocationFindOrCreate(dxcallstr, dxlocstr);
                 // get dx QRV info
                 QRVDesignator dxqrv = StationData.Database.QRVFindOrCreateDefault(dxcallstr, dxlocstr, band);
                 // set qrv defaults if zero
                 if (dxqrv.AntennaHeight == 0)
-                    dxqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(Properties.Settings.Default.Band);
+                    dxqrv.AntennaHeight = StationData.Database.QRVGetDefaultAntennaHeight(band);
                 if (dxqrv.AntennaGain == 0)
-                    dxqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(Properties.Settings.Default.Band);
+                    dxqrv.AntennaGain = StationData.Database.QRVGetDefaultAntennaGain(band);
                 if (dxqrv.Power == 0)
-                    dxqrv.Power = StationData.Database.QRVGetDefaultPower(Properties.Settings.Default.Band);
+                    dxqrv.Power = StationData.Database.QRVGetDefaultPower(band);
                 // find local obstruction, if any
                 LocalObstructionDesignator o = ElevationData.Database.LocalObstructionFind(myloc.Lat, myloc.Lon, Properties.Settings.Default.ElevationModel);
                 double mybearing = LatLon.Bearing(myloc.Lat, myloc.Lon, dxloc.Lat, dxloc.Lon);
@@ -7305,9 +7308,9 @@ namespace AirScout
                     dxloc.Lat,
                     dxloc.Lon,
                     GetElevation(dxloc.Lat, dxloc.Lon) + dxqrv.AntennaHeight,
-                    Bands.ToGHz(Properties.Settings.Default.Band),
-                    LatLon.Earth.Radius * Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].K_Factor,
-                    Properties.Settings.Default.Path_Band_Settings[Properties.Settings.Default.Band].F1_Clearance,
+                    Bands.ToGHz(band),
+                    LatLon.Earth.Radius * Properties.Settings.Default.Path_Band_Settings[band].K_Factor,
+                    Properties.Settings.Default.Path_Band_Settings[band].F1_Clearance,
                     ElevationData.Database.GetDefaultStepWidth(Properties.Settings.Default.ElevationModel),
                     Properties.Settings.Default.ElevationModel,
                     myobstr);
