@@ -281,6 +281,16 @@ namespace AirScout.Aircrafts
             {
                 if (!checkairline)
                     return s;
+                // same airline discriminator as PlaneInfoChecker.Check_Call:
+                // third character is an ASCII digit --> IATA airline designator, otherwise ICAO airline designator
+                if ((s[2] >= '0') && (s[2] <= '9'))
+                {
+                    if (AircraftData.Database.AirlineFindByIATA(s.Substring(0, 2)) != null)
+                        return s;
+                    return null;
+                }
+                if (!Char.IsLetter(s[0]) || !Char.IsLetter(s[1]))
+                    return null;
                 // try to find the string in aircraft registration database
                 AirlineDesignator airline = AircraftData.Database.AirlineFindByICAO(icao);
                 if (airline != null)
