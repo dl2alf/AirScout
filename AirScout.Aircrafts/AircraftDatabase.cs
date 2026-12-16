@@ -2501,8 +2501,26 @@ namespace AirScout.Aircrafts
                     PlaneInfo plane;
                     try
                     {
+                        // skip observations from the future, they are not eligible at the analysis time
+                        if (info.Time > at)
+                            continue;
+
+                        // clone object, caller's input stays unchanged
+                        plane = new PlaneInfo(info.Time, info.Call, info.Reg, info.Hex, info.Lat, info.Lon, info.Track, info.Alt, info.Speed, info.Type, info.Manufacturer, info.Model, info.Category);
+                        //estimate new position
+                        // change speed to km/h
+                        double speed = info.Speed_kmh;
+                        // calculate distance after timespan
+                        double di = speed * (at - info.Time).TotalHours;
+                        // estimate new position of the snapshot at the analysis time
+                        // an already aligned snapshot is not moved
+                        LatLon.GPoint newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, di);
+                        plane.Lat = newpos.Lat;
+                        plane.Lon = newpos.Lon;
+                        plane.Time = at;
+
                         // skip if plane is out of range
-                        double dist = LatLon.Distance(midlat, midlon, info.Lat, info.Lon);
+                        double dist = LatLon.Distance(midlat, midlon, plane.Lat, plane.Lon);
 /*
                         sw.WriteLine(info.Time.ToString() + ";" +
                             info.Hex + ";" +
@@ -2516,19 +2534,6 @@ namespace AirScout.Aircrafts
 */
                         if (dist > maxradius)
                             continue;
-
-                        // clone object
-                        plane = new PlaneInfo(info.Time, info.Call, info.Reg, info.Hex, info.Lat, info.Lon, info.Track, info.Alt, info.Speed, info.Type, info.Manufacturer, info.Model, info.Category);
-                        //estimate new position
-                        // change speed to km/h
-                        double speed = info.Speed_kmh;
-                        // calculate distance after timespan
-                        double di = speed * (at - info.Time).TotalHours;
-                        // estimate new position 
-                        LatLon.GPoint newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, di);
-                        info.Lat = newpos.Lat;
-                        info.Lon = newpos.Lon;
-                        info.Time = at;
 
                         // Test!!!
                         if (info.Call.StartsWith("xxx"))
