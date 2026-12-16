@@ -181,7 +181,8 @@ namespace AirScout
                                                 if (!MaidenheadLocator.IsPrecise(mylat, mylon, 3))
                                                 {
                                                     ElvMinMaxInfo maxinfo = ElevationData.Database.ElevationTileFindMinMaxInfo(myloc, Model);
-                                                    if (maxinfo != null)
+                                                    // do not shift to a void tile's stored maximum
+                                                    if ((maxinfo != null) && (maxinfo.MaxElv != ElevationData.Database.ElvMissingFlag))
                                                     {
                                                         mylat = maxinfo.MaxLat;
                                                         mylon = maxinfo.MaxLon;
@@ -203,7 +204,8 @@ namespace AirScout
                                                 if (!MaidenheadLocator.IsPrecise(dxlat, dxlon, 3))
                                                 {
                                                     ElvMinMaxInfo maxinfo = ElevationData.Database.ElevationTileFindMinMaxInfo(dxloc, Model);
-                                                    if (maxinfo != null)
+                                                    // do not shift to a void tile's stored maximum
+                                                    if ((maxinfo != null) && (maxinfo.MaxElv != ElevationData.Database.ElvMissingFlag))
                                                     {
                                                         dxlat = maxinfo.MaxLat;
                                                         dxlon = maxinfo.MaxLon;
