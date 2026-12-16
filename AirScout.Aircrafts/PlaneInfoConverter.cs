@@ -248,7 +248,7 @@ namespace AirScout.Aircrafts
             int index = s.IndexOf('-');
             if ((index < 3) || (index > s.Length - 3))
                 return null;
-            string from = s.Substring(0, index - 1);
+            string from = s.Substring(0, index);
             string to = s.Substring(index + 1);
             try
             {
