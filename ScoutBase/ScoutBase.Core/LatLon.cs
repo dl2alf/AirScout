@@ -147,6 +147,65 @@ namespace ScoutBase.Core
             return new GPoint(lat / Math.PI * 180, WrapLongitude(lon / Math.PI * 180));
         }
 
+        // stable initial bearing components (east, north) for nearly collinear intersection inputs
+        // use the latitude difference directly to avoid subtracting similar products
+        private static void IntersectionBearing(double lat1, double lat2, double dlon, out double east, out double north)
+        {
+            double l = dlon / 180 * Math.PI;
+            if (dlon % 180 == 0)
+                east = 0;
+            else
+                east = Math.Cos(lat2 / 180 * Math.PI) * Math.Sin(l);
+            north = Math.Sin((lat2 - lat1) / 180 * Math.PI) + 2 * Math.Sin(lat1 / 180 * Math.PI) * Math.Cos(lat2 / 180 * Math.PI) * Math.Sin(l / 2) * Math.Sin(l / 2);
+            double norm = Math.Sqrt(east * east + north * north);
+            east = east / norm;
+            north = north / norm;
+        }
+
+        // sin and cos of a track bearing, exact for the four cardinal directions
+        private static void TrackComponents(double bearing, out double sin, out double cos)
+        {
+            double b = bearing % 360;
+            if (b < 0)
+                b += 360;
+            if (b == 0)
+            {
+                sin = 0;
+                cos = 1;
+            }
+            else if (b == 90)
+            {
+                sin = 1;
+                cos = 0;
+            }
+            else if (b == 180)
+            {
+                sin = 0;
+                cos = -1;
+            }
+            else if (b == 270)
+            {
+                sin = -1;
+                cos = 0;
+            }
+            else
+            {
+                sin = Math.Sin(bearing / 180 * Math.PI);
+                cos = Math.Cos(bearing / 180 * Math.PI);
+            }
+        }
+
+        // a sine of an angle between a track and the baseline that is (numerically) zero
+        private static bool IntersectionCollinear(double sin, double sindist)
+        {
+            return (Math.Abs(sin) < 1e-12) || (Math.Abs(sin * sindist) < 1e-14);
+        }
+
+        private static double Clamp1(double x)
+        {
+            return Math.Max(-1, Math.Min(1, x));
+        }
+
         public static GPoint IntersectionPoint(double mylat, double mylon, double mybearing, double lat, double lon, double bearing)
         {
             double dLat = (lat - mylat);
@@ -155,40 +214,75 @@ namespace ScoutBase.Core
             double brng23 = bearing / 180 * Math.PI;
             double brng12 = 0;
             double brng21 = 0;
-            double dist12 = 2 * Math.Asin(Math.Sqrt(Math.Sin(dLat / 2 / 180 * Math.PI) * Math.Sin(dLat / 2 / 180 * Math.PI) + Math.Cos(mylat / 180 * Math.PI) * Math.Cos(lat / 180 * Math.PI) * Math.Sin(dLon / 2 / 180 * Math.PI) * Math.Sin(dLon / 2 / 180 * Math.PI)));
+            // protect against rounding: clamp all asin/acos arguments to [-1, 1]
+            double dist12 = 2 * Math.Asin(Clamp1(Math.Sqrt(Math.Sin(dLat / 2 / 180 * Math.PI) * Math.Sin(dLat / 2 / 180 * Math.PI) + Math.Cos(mylat / 180 * Math.PI) * Math.Cos(lat / 180 * Math.PI) * Math.Sin(dLon / 2 / 180 * Math.PI) * Math.Sin(dLon / 2 / 180 * Math.PI))));
             if (dist12 == 0) return null;
+            double sindist = Math.Sin(dist12);
 
-            // initial/final bearings between points
-            double brngA = Math.Acos((Math.Sin(lat / 180 * Math.PI) - Math.Sin(mylat / 180 * Math.PI) * Math.Cos(dist12)) / (Math.Sin(dist12) * Math.Cos(mylat / 180 * Math.PI)));
-            // protect against rounding
-            if (Double.IsNaN(brngA))
-                brngA = 0;
-            double brngB = Math.Acos((Math.Sin(mylat / 180 * Math.PI) - Math.Sin(lat / 180 * Math.PI) * Math.Cos(dist12)) / (Math.Sin(dist12) * Math.Cos(lat / 180 * Math.PI)));
-            if (Math.Sin(lon / 180 * Math.PI - mylon / 180 * Math.PI) > 0)
+            // angles between the baseline and the two tracks from stable bearing components
+            double e12, n12, e21, n21, s13, c13, s23, c23;
+            IntersectionBearing(mylat, lat, dLon, out e12, out n12);
+            IntersectionBearing(lat, mylat, -dLon, out e21, out n21);
+            TrackComponents(mybearing, out s13, out c13);
+            TrackComponents(bearing, out s23, out c23);
+            double sin1 = s13 * n12 - c13 * e12;    // sin of angle 2-1-3
+            double cos1 = c13 * n12 + s13 * e12;
+            double sin2 = e21 * c23 - n21 * s23;    // sin of angle 1-2-3
+            double cos2 = n21 * c23 + e21 * s23;
+            bool collinear1 = IntersectionCollinear(sin1, sindist);
+            bool collinear2 = IntersectionCollinear(sin2, sindist);
+            // both tracks on the baseline great circle --> infinite intersections
+            if (collinear1 && collinear2)
+                return null;
+            // point 2 lies on circle 1 --> it is the intersection
+            if (collinear1)
+                return new GPoint(lat, WrapLongitude(lon));
+            // point 1 lies on circle 2 --> it is the intersection
+            if (collinear2)
+                return new GPoint(mylat, WrapLongitude(mylon));
+
+            double dist13;
+            // the acos-based bearings lose precision as their east components approach zero
+            // use those components directly and factor the distance formula when either end of the baseline is close to a meridian
+            if (Math.Min(Math.Abs(e12), Math.Abs(e21)) < 1e-3)
             {
-                brng12 = brngA;
-                brng21 = 2 * Math.PI - brngB;
+                if (sin1 * sin2 < 0)
+                    return null;       // ambiguous intersection
+                // cancel sin(alpha1) from the spherical formula before evaluating it
+                double sign = Math.Sign(sin1);
+                dist13 = Math.Atan2(sign * sindist * sin2, sign * (sin1 * cos2 + cos1 * sin2 * Math.Cos(dist12)));
             }
             else
             {
-                brng12 = 2 * Math.PI - brngA;
-                brng21 = brngB;
+                // initial/final bearings between points
+                double brngA = Math.Acos(Clamp1((Math.Sin(lat / 180 * Math.PI) - Math.Sin(mylat / 180 * Math.PI) * Math.Cos(dist12)) / (Math.Sin(dist12) * Math.Cos(mylat / 180 * Math.PI))));
+                double brngB = Math.Acos(Clamp1((Math.Sin(mylat / 180 * Math.PI) - Math.Sin(lat / 180 * Math.PI) * Math.Cos(dist12)) / (Math.Sin(dist12) * Math.Cos(lat / 180 * Math.PI))));
+                if (Math.Sin(lon / 180 * Math.PI - mylon / 180 * Math.PI) > 0)
+                {
+                    brng12 = brngA;
+                    brng21 = 2 * Math.PI - brngB;
+                }
+                else
+                {
+                    brng12 = 2 * Math.PI - brngA;
+                    brng21 = brngB;
+                }
+                double alpha1 = (brng13 - brng12 + Math.PI) % (2 * Math.PI) - Math.PI;  // angle 2-1-3
+                double alpha2 = (brng21 - brng23 + Math.PI) % (2 * Math.PI) - Math.PI;  // angle 1-2-3
+
+                if ((Math.Sin(alpha1) == 0) && (Math.Sin(alpha2) == 0))
+                    return null;  // infinite intersections
+                if (Math.Sin(alpha1) * Math.Sin(alpha2) < 0)
+                    return null;       // ambiguous intersection
+
+                //alpha1 = Math.abs(alpha1);
+                //alpha2 = Math.abs(alpha2);
+                // ... Ed Williams takes abs of alpha1/alpha2, but seems to break calculation?
+
+                double alpha3 = Math.Acos(Clamp1(-Math.Cos(alpha1) * Math.Cos(alpha2) + Math.Sin(alpha1) * Math.Sin(alpha2) * Math.Cos(dist12)));
+                dist13 = Math.Atan2(Math.Sin(dist12) * Math.Sin(alpha1) * Math.Sin(alpha2), Math.Cos(alpha2) + Math.Cos(alpha1) * Math.Cos(alpha3));
             }
-            double alpha1 = (brng13 - brng12 + Math.PI) % (2 * Math.PI) - Math.PI;  // angle 2-1-3
-            double alpha2 = (brng21 - brng23 + Math.PI) % (2 * Math.PI) - Math.PI;  // angle 1-2-3
-
-            if ((Math.Sin(alpha1) == 0) && (Math.Sin(alpha2) == 0))
-                return null;  // infinite intersections
-            if (Math.Sin(alpha1) * Math.Sin(alpha2) < 0)
-                return null;       // ambiguous intersection
-
-            //alpha1 = Math.abs(alpha1);
-            //alpha2 = Math.abs(alpha2);
-            // ... Ed Williams takes abs of alpha1/alpha2, but seems to break calculation?
-
-            double alpha3 = Math.Acos(-Math.Cos(alpha1) * Math.Cos(alpha2) + Math.Sin(alpha1) * Math.Sin(alpha2) * Math.Cos(dist12));
-            double dist13 = Math.Atan2(Math.Sin(dist12) * Math.Sin(alpha1) * Math.Sin(alpha2), Math.Cos(alpha2) + Math.Cos(alpha1) * Math.Cos(alpha3));
-            double lat3 = Math.Asin(Math.Sin(mylat / 180 * Math.PI) * Math.Cos(dist13) + Math.Cos(mylat / 180 * Math.PI) * Math.Sin(dist13) * Math.Cos(brng13));
+            double lat3 = Math.Asin(Clamp1(Math.Sin(mylat / 180 * Math.PI) * Math.Cos(dist13) + Math.Cos(mylat / 180 * Math.PI) * Math.Sin(dist13) * Math.Cos(brng13)));
             double dLon13 = Math.Atan2(Math.Sin(brng13) * Math.Sin(dist13) * Math.Cos(mylat / 180 * Math.PI), Math.Cos(dist13) - Math.Sin(mylat / 180 * Math.PI) * Math.Sin(lat3));
             double lon3 = mylon / 180 * Math.PI + dLon13;
             lon3 = (lon3 + 3 * Math.PI) % (2 * Math.PI) - Math.PI;  // normalise to -180..+180º
