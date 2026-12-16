@@ -582,7 +582,8 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBSupport
                         long l = (ac.ReceivedAt == null) ? long.MinValue : (long)ac.ReceivedAt;
                         if (l != long.MinValue)
                         {
-                            DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0);
+                            // checked UTC epoch milliseconds, an out-of-range value skips this plane
+                            DateTime timestamp = new System.DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc);
                             timestamp = timestamp.AddMilliseconds(l);
                             plane.Time = timestamp;
                         }
@@ -592,7 +593,7 @@ namespace AirScout.PlaneFeeds.Plugin.ADSBSupport
                             continue;
                         }
 
-                        plane.Time = DateTime.UtcNow;
+                        // keep the receivedAt epoch time as observation time, do not overwrite it with the receipt time
 
                         if (ac.Category == "A1")
                             plane.Category = 1;
