@@ -2515,6 +2515,9 @@ namespace AirScout.Aircrafts
                         // estimate new position of the snapshot at the analysis time
                         // an already aligned snapshot is not moved
                         LatLon.GPoint newpos = LatLon.DestinationPoint(info.Lat, info.Lon, info.Track, di);
+                        // transport the course along the great circle to the new position
+                        if (di != 0)
+                            plane.Track = (LatLon.Bearing(newpos.Lat, newpos.Lon, info.Lat, info.Lon) + 180.0) % 360.0;
                         plane.Lat = newpos.Lat;
                         plane.Lon = newpos.Lon;
                         plane.Time = at;
